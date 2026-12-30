@@ -523,6 +523,22 @@ class TestCli:
         assert cli.main(["--version"]) == 0
         assert version.__version__ in capsys.readouterr().out
 
+    def test_cli_configure_stdio_uses_utf8_for_narrow_console(self, monkeypatch):
+        import io
+        import sys
+
+        from wfp import cli
+
+        buffer = io.BytesIO()
+        narrow = io.TextIOWrapper(buffer, encoding="cp1252")
+        monkeypatch.setattr(sys, "stdout", narrow)
+        monkeypatch.setattr(sys, "stderr", io.TextIOWrapper(io.BytesIO(), encoding="cp1252"))
+        cli._configure_stdio()
+        assert sys.stdout.encoding.lower() == "utf-8"
+        sys.stdout.write("正在清理临时文件")
+        sys.stdout.flush()
+        assert buffer.getvalue().decode("utf-8") == "正在清理临时文件"
+
     def test_cli_unsupported_file_returns_nonzero(self, tmp_path):
         from wfp import cli
 

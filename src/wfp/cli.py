@@ -20,6 +20,19 @@ from .platform.paths import unique_output_path
 from .version import APP_NAME, APP_TITLE, __version__
 
 
+def _configure_stdio() -> None:
+    """Windows 控制台默认代码页（如 cp1252）无法编码中文，统一改为 UTF-8 输出。"""
+    for name in ("stdout", "stderr"):
+        stream = getattr(sys, name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - 测试替身或已关闭的流忽略
+            pass
+
+
 def _collect_inputs(paths: Sequence[str], recursive: bool) -> List[Path]:
     files: List[Path] = []
     for raw in paths:
@@ -89,6 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    _configure_stdio()
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     if not argv:

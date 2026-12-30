@@ -768,6 +768,44 @@ QLabel#SettingPathValue {
     font-size: 12px;
 }
 
+/* ---------------- about page ---------------- */
+QWidget#AboutHeader, QLabel#AboutLogo, QLabel#AboutTitle, QLabel#AboutSubtitle {
+    background: transparent;
+}
+QLabel#AboutTitle {
+    color: @text_strong;
+    font-size: 22px;
+    font-weight: 700;
+}
+QLabel#AboutVersionChip {
+    background: @badge_user_bg;
+    color: @badge_user_text;
+    border-radius: 9px;
+    padding: 2px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+QLabel#AboutSubtitle {
+    color: @text_muted;
+    font-size: 12.5px;
+}
+QFrame#AboutInfoCard {
+    background: @surface_alt;
+    border: 1px solid @border_soft;
+    border-radius: 10px;
+}
+QLabel#AboutInfoCaption {
+    color: @text_faint;
+    font-size: 11.5px;
+    background: transparent;
+}
+QLabel#AboutInfoValue {
+    color: @text_strong;
+    font-size: 14px;
+    font-weight: 700;
+    background: transparent;
+}
+
 /* ---------------- scrollbars ---------------- */
 QScrollBar:vertical {
     background: transparent;

@@ -21,6 +21,17 @@ Write-Host "==> Generating icons/assets"
 & $VenvPython tools\make_icons.py
 if ($LASTEXITCODE -ne 0) { throw "icon generation failed" }
 
+Write-Host "==> Writing build info"
+$Commit = ""
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $Commit = (& git -C $Root rev-parse --short HEAD 2>$null | Select-Object -First 1)
+    if ($Commit) { $Commit = "$Commit".Trim() }
+}
+if (-not $Commit -and $env:GITHUB_SHA) { $Commit = $env:GITHUB_SHA.Substring(0, 7) }
+$BuildDate = Get-Date -Format "yyyy-MM-dd"
+$BuildInfoPath = Join-Path $Root "src\wfp\ui\assets\build_info.json"
+Set-Content -Path $BuildInfoPath -Encoding UTF8 -Value (@{ commit = $Commit; date = $BuildDate } | ConvertTo-Json -Compress)
+
 Write-Host "==> Building GUI application (onedir)"
 & $VenvPython -m PyInstaller --noconfirm --clean packaging\pyinstaller\wfp_gui.spec
 if ($LASTEXITCODE -ne 0) { throw "GUI build failed" }

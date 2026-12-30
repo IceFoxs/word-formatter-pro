@@ -121,3 +121,56 @@ class TestVersionApplyAndCheck:
 
         assert set_version.main(["bad"]) == 1
         assert "无效版本号" in capsys.readouterr().err
+
+
+class TestAboutInfoHelpers:
+    def test_platform_and_runtime_labels(self):
+        from wfp import version
+
+        platform_text = version.platform_label()
+        assert " · " in platform_text
+        assert platform_text.split(" · ")[0] in ("macOS", "Windows", "Linux") or platform_text
+        runtime_text = version.runtime_label()
+        assert runtime_text.startswith("Python ")
+
+    def test_build_info_reads_bundled_metadata(self, tmp_path, monkeypatch):
+        from wfp import version
+
+        monkeypatch.setattr(version, "ASSETS_DIR", tmp_path)
+        assert version.build_info() == "源码运行"
+
+        (tmp_path / "build_info.json").write_text(
+            '{"commit": "abc1234", "date": "2026-12-30"}', encoding="utf-8"
+        )
+        assert version.build_info() == "abc1234 · 2026-12-30"
+
+        # Windows 脚本写入的 UTF-8 BOM 文件也能读取
+        (tmp_path / "build_info.json").write_bytes(
+            '\ufeff{"commit": "def5678", "date": "2027-01-01"}'.encode("utf-8")
+        )
+        assert version.build_info() == "def5678 · 2027-01-01"
+
+        (tmp_path / "build_info.json").write_text('{"commit": "", "date": "2027-01-02"}', encoding="utf-8")
+        assert version.build_info() == "2027-01-02"
+
+        (tmp_path / "build_info.json").write_text("not json", encoding="utf-8")
+        assert version.build_info() == "源码运行"
+
+    def test_about_info_items_and_text(self, monkeypatch):
+        from wfp import version
+
+        monkeypatch.setattr(version, "platform_label", lambda: "TestOS · x86-64")
+        monkeypatch.setattr(version, "runtime_label", lambda: "Python 3.12.0 · Qt 6.8.0")
+        monkeypatch.setattr(version, "build_info", lambda: "abc1234 · 2026-12-30")
+
+        items = version.about_info_items()
+        assert [caption for caption, _ in items] == ["版本", "运行平台", "构建", "运行时"]
+        assert items[0][1] == f"v{version.__version__}"
+        assert items[1][1] == "TestOS · x86-64"
+        assert items[2][1] == "abc1234 · 2026-12-30"
+
+        text = version.about_info_text()
+        lines = text.splitlines()
+        assert lines[0] == f"Word Formatter Pro v{version.__version__}"
+        assert "运行平台：TestOS · x86-64" in lines
+        assert "运行时：Python 3.12.0 · Qt 6.8.0" in lines

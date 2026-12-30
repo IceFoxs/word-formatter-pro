@@ -24,6 +24,11 @@ DMG_PATH="dist/${APP_NAME}-${VERSION}-macOS-${ARCH}.dmg"
 echo "==> Generating icons/assets"
 "$PYTHON" tools/make_icons.py
 
+echo "==> Writing build info"
+COMMIT="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
+BUILD_DATE="$(date +%F)"
+printf '{"commit": "%s", "date": "%s"}\n' "$COMMIT" "$BUILD_DATE" > "$ROOT/src/wfp/ui/assets/build_info.json"
+
 echo "==> Building GUI app bundle"
 "$PYTHON" -m PyInstaller --noconfirm --clean packaging/pyinstaller/wfp_gui.spec
 

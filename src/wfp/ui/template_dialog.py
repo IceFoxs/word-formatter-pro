@@ -5,13 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -29,18 +30,28 @@ from PySide6.QtWidgets import (
 
 from ..platform import config_store
 from ..platform import templates as template_store
+from ..version import (
+    APP_NAME,
+    LICENSE_NAME,
+    LICENSE_SUMMARY,
+    PROJECT_URL,
+    SUBTITLE,
+    about_info_items,
+    about_info_text,
+)
 from .params_panel import ParamsPanel
-from .theme import apply_window_theme, normalize_theme_mode
+from .theme import apply_window_theme, normalize_theme_mode, render_svg_pixmap
 from .widgets import ElidedLabel, WheelSafeComboBox
 
 
 class SettingsDialog(QDialog):
-    """Settings: left nav (常规 / 配置模板 / 模板与迁移) + grouped cards on the right."""
+    """Settings: left nav (常规 / 配置模板 / 模板与迁移 / 关于) + grouped cards on the right."""
 
     NAV_ITEMS = (
         ("general", "常规", ("外观", "主题", "输出", "目录", "保存", "展示", "布局", "帮助", "说明", "重置")),
         ("templates", "配置模板", ("模板", "保存", "编辑", "参数", "重命名", "删除")),
         ("storage", "模板与迁移", ("目录", "路径", "迁移", "导入", "存储", "旧版")),
+        ("about", "关于", ("关于", "版本", "构建", "运行时", "平台", "许可", "开源", "仓库", "反馈", "license")),
     )
 
     def __init__(
@@ -74,6 +85,7 @@ class SettingsDialog(QDialog):
         self._editor: Optional[ParamsPanel] = None
         self._editor_container: Optional[QWidget] = None
         self._editor_layout: Optional[QVBoxLayout] = None
+        self._copy_reset_timer: Optional[QTimer] = None
 
         self.setObjectName("SettingsDialog")
         self.setWindowTitle("设置")
@@ -142,9 +154,11 @@ class SettingsDialog(QDialog):
         self.general_page = self._build_general_page()
         self.templates_page = self._build_templates_page()
         self.storage_page = self._build_storage_page()
+        self.about_page = self._build_about_page()
         self.stack.addWidget(self.general_page)
         self.stack.addWidget(self.templates_page)
         self.stack.addWidget(self.storage_page)
+        self.stack.addWidget(self.about_page)
         wrapper.addWidget(self.stack, 1)
         return wrapper
 
@@ -450,6 +464,131 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
         return page
 
+    # ---- page: 关于 ----
+    def _build_about_page(self) -> QWidget:
+        from ..version import __version__
+
+        page = QWidget(self)
+        page.setObjectName("SettingsPage")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(4, 2, 4, 0)
+        page_layout.setSpacing(8)
+
+        scroll = self._scroll_page(page)
+        content = QWidget()
+        content.setObjectName("SettingsPageContent")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(2, 4, 8, 12)
+        layout.setSpacing(8)
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll, 1)
+
+        # 应用信息头：Logo + 名称 + 版本胶囊 + 复制按钮
+        header = QWidget(content)
+        header.setObjectName("AboutHeader")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(6, 2, 0, 6)
+        header_layout.setSpacing(14)
+        logo = QLabel(header)
+        logo.setObjectName("AboutLogo")
+        logo.setFixedSize(56, 56)
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        logo.setPixmap(render_svg_pixmap("app_icon.svg", 56, 56, dpr))
+        header_layout.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        text_box = QVBoxLayout()
+        text_box.setContentsMargins(0, 0, 0, 0)
+        text_box.setSpacing(3)
+        title_row = QHBoxLayout()
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
+        self.about_name_label = QLabel(APP_NAME, header)
+        self.about_name_label.setObjectName("AboutTitle")
+        title_row.addWidget(self.about_name_label)
+        self.about_version_chip = QLabel(f"v{__version__}", header)
+        self.about_version_chip.setObjectName("AboutVersionChip")
+        title_row.addWidget(self.about_version_chip)
+        title_row.addStretch(1)
+        text_box.addLayout(title_row)
+        subtitle_label = QLabel(SUBTITLE, header)
+        subtitle_label.setObjectName("AboutSubtitle")
+        subtitle_label.setWordWrap(True)
+        text_box.addWidget(subtitle_label)
+        header_layout.addLayout(text_box, 1)
+
+        self.copy_info_btn = self._make_button("复制版本信息", self._on_copy_about_info)
+        self.copy_info_btn.setParent(header)
+        self.copy_info_btn.setMinimumWidth(118)
+        header_layout.addWidget(self.copy_info_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addWidget(header)
+
+        # 版本信息：四宫格卡片（版本 / 运行平台 / 构建 / 运行时）
+        layout.addWidget(self._section_label("版本信息", content))
+        info_grid = QGridLayout()
+        info_grid.setContentsMargins(0, 0, 0, 0)
+        info_grid.setHorizontalSpacing(12)
+        info_grid.setVerticalSpacing(12)
+        self.about_info_labels: dict = {}
+        for index, (caption, value) in enumerate(about_info_items()):
+            card = QFrame(content)
+            card.setObjectName("AboutInfoCard")
+            card_layout = QVBoxLayout(card)
+            card_layout.setContentsMargins(14, 11, 14, 12)
+            card_layout.setSpacing(4)
+            caption_label = QLabel(caption, card)
+            caption_label.setObjectName("AboutInfoCaption")
+            card_layout.addWidget(caption_label)
+            value_label = QLabel(value, card)
+            value_label.setObjectName("AboutInfoValue")
+            value_label.setWordWrap(True)
+            value_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            card_layout.addWidget(value_label)
+            info_grid.addWidget(card, index // 2, index % 2)
+            self.about_info_labels[caption] = value_label
+        info_grid.setColumnStretch(0, 1)
+        info_grid.setColumnStretch(1, 1)
+        layout.addLayout(info_grid)
+
+        # 项目链接
+        layout.addWidget(self._section_label("项目", content))
+        project_card = self._card(content)
+        self.open_repo_btn = self._make_button("打开仓库", lambda: self._open_url(PROJECT_URL))
+        self.open_repo_btn.setParent(project_card)
+        self._setting_row(project_card, "开源仓库", PROJECT_URL, self.open_repo_btn, first=True)
+        self.open_issues_btn = self._make_button("问题反馈", lambda: self._open_url(f"{PROJECT_URL}/issues"))
+        self.open_issues_btn.setParent(project_card)
+        self._setting_row(project_card, "问题反馈", "提交 Issue、功能建议或问题报告。", self.open_issues_btn)
+        layout.addWidget(project_card)
+
+        # 开源许可
+        layout.addWidget(self._section_label("开源许可", content))
+        license_card = self._card(content)
+        self._setting_row(license_card, LICENSE_NAME, LICENSE_SUMMARY, None, first=True)
+        layout.addWidget(license_card)
+        layout.addStretch(1)
+        return page
+
+    def about_info_text(self) -> str:
+        return about_info_text()
+
+    def _on_copy_about_info(self) -> None:
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText(self.about_info_text())
+        self.copy_info_btn.setText("已复制")
+        if self._copy_reset_timer is None:
+            self._copy_reset_timer = QTimer(self)
+            self._copy_reset_timer.setSingleShot(True)
+            self._copy_reset_timer.timeout.connect(self._reset_copy_button_text)
+        self._copy_reset_timer.start(1600)
+
+    def _reset_copy_button_text(self) -> None:
+        if hasattr(self, "copy_info_btn"):
+            self.copy_info_btn.setText("复制版本信息")
+
+    def _open_url(self, url: str) -> None:
+        QDesktopServices.openUrl(QUrl(url))
+
     # ------------------------------------------------------------------ navigation
     @property
     def editor(self) -> ParamsPanel:
@@ -481,7 +620,7 @@ class SettingsDialog(QDialog):
         if row < 0:
             return
         key = self.nav_list.item(row).data(Qt.ItemDataRole.UserRole)
-        mapping = {"general": 0, "templates": 1, "storage": 2}
+        mapping = {"general": 0, "templates": 1, "storage": 2, "about": 3}
         self.stack.setCurrentIndex(mapping.get(key, 0))
         if key == "templates":
             self._ensure_editor()

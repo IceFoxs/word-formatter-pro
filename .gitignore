@@ -24,6 +24,7 @@ htmlcov/
 # ---- Local logs / temp ----
 *.log
 *.tmp
+src/wfp/ui/assets/build_info.json
 
 # ---- OS / editor ----
 .DS_Store

@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QMessageBox
 
 from wfp.config import DEFAULT_CONFIG
 from wfp.platform import config_store, templates as template_store
@@ -303,12 +303,14 @@ class TestSettingsLayout:
         )
         dialog.show()
         labels = [dialog.nav_list.item(i).text() for i in range(dialog.nav_list.count())]
-        assert labels == ["常规", "配置模板", "模板与迁移"]
+        assert labels == ["常规", "配置模板", "模板与迁移", "关于"]
         assert dialog.stack.currentIndex() == 0
         dialog.nav_list.setCurrentRow(1)
         assert dialog.stack.currentIndex() == 1
         dialog.nav_list.setCurrentRow(2)
         assert dialog.stack.currentIndex() == 2
+        dialog.nav_list.setCurrentRow(3)
+        assert dialog.stack.currentIndex() == 3
         assert dialog.nav_list.width() > 150
         dialog.close()
 
@@ -406,4 +408,51 @@ class TestOutputDirectorySetting:
         assert dialog.output_path_label.fullText() == str(downloads)
         assert dialog.restore_output_dir_btn.isEnabled() is False
         assert events == ["changed", "changed"]
+        dialog.close()
+
+
+class TestAboutPage:
+    def test_about_page_shows_version_info(self, qapp, tpl_dir):
+        from wfp import version
+
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+        )
+        dialog.show()
+        dialog.search_edit.setText("版本")
+        visible = [
+            dialog.nav_list.item(i).text()
+            for i in range(dialog.nav_list.count())
+            if not dialog.nav_list.item(i).isHidden()
+        ]
+        assert visible == ["关于"]
+        assert dialog.stack.currentIndex() == 3
+
+        assert dialog.about_version_chip.text() == f"v{version.__version__}"
+        assert dialog.about_info_labels["版本"].text() == f"v{version.__version__}"
+        assert dialog.about_info_labels["运行平台"].text() == version.platform_label()
+        assert dialog.about_info_labels["构建"].text() == version.build_info()
+        assert dialog.about_info_labels["运行时"].text() == version.runtime_label()
+        texts = [label.text() for label in dialog.about_page.findChildren(QLabel)]
+        assert "MIT License" in texts
+        assert version.PROJECT_URL in texts
+        dialog.close()
+
+    def test_copy_version_info_button_copies_text(self, qapp, tpl_dir):
+        from wfp import version
+
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+        )
+        dialog.show()
+        dialog.nav_list.setCurrentRow(3)
+        dialog.copy_info_btn.click()
+        clipboard_text = QApplication.clipboard().text()
+        assert clipboard_text == version.about_info_text()
+        assert f"Word Formatter Pro v{version.__version__}" in clipboard_text
+        for caption in ("版本", "运行平台", "构建", "运行时"):
+            assert f"{caption}：" in clipboard_text
+        assert dialog.copy_info_btn.text() == "已复制"
         dialog.close()
