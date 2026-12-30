@@ -151,8 +151,9 @@ class MainWindow(QMainWindow):
         bar.setObjectName("TopBar")
         self.top_bar = bar
         if self._use_native_titlebar:
-            # 原生红黄绿按钮位于顶部 28pt 标题栏内（中心 y≈14），
-            # 顶栏内容只占上方一行并留出红绿灯的左侧空间
+            # 原生红黄绿按钮位于顶部 28pt 标题栏内（圆心 y≈13.5），
+            # 顶栏总高 44，其中上方 28pt 为系统标题栏区、下方 16pt 为内容延伸区；
+            # 顶栏内容（Logo/标题/版本/设置）以红绿灯圆心（y=13.5）为基准垂直居中。
             bar.setFixedHeight(44)
             layout = QHBoxLayout(bar)
             layout.setContentsMargins(84, 0, 12, 16)
@@ -173,15 +174,17 @@ class MainWindow(QMainWindow):
 
         icon_label = QLabel(bar)
         icon_label.setObjectName("AppLogo")
-        icon_label.setFixedSize(28, 28)
+        # 与系统原生红绿灯（直径约 12pt）协调，Logo 使用较小尺寸
+        logo_size = 20 if self._use_native_titlebar else 28
+        icon_label.setFixedSize(logo_size, logo_size)
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         dpr = float(self.devicePixelRatioF() or 1.0)
-        icon_label.setPixmap(render_svg_pixmap("app_icon.svg", 28, 28, dpr))
-        layout.addWidget(icon_label)
+        icon_label.setPixmap(render_svg_pixmap("app_icon.svg", logo_size, logo_size, dpr))
+        layout.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
 
         title = QLabel(APP_TITLE, bar)
         title.setObjectName("AppTitle")
-        layout.addWidget(title)
+        layout.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
 
         chip = QLabel(f"v{__version__}", bar)
         chip.setObjectName("VersionChip")
