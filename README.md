@@ -1,6 +1,6 @@
-# Word Formatter Pro (跨平台重构版)
+# Word Formatter Pro
 
-Word 文档智能排版工具 —— 基于逆向分析结果、使用 **Python 3.12+ + python-docx + PySide6** 重构的 macOS / Windows 桌面应用。
+Word 文档智能排版工具 —— 基于 **Python 3.12+ + python-docx + PySide6** 开发的 macOS / Windows 桌面应用。
 按中国公文排版习惯自动处理：
 
 - **页面**：页边距、页脚距、A4 强制、页码域（居中 / 奇偶分页，左右对齐）
@@ -25,10 +25,10 @@ Word 文档智能排版工具 —— 基于逆向分析结果、使用 **Python 
 - 支持文件与文件夹拖拽；参数修改后自动保存到用户配置目录（无需另存为），底部提供“恢复内置默认”
 - **可折叠参数分区**：页面设置 / 标题样式 / 正文与层级 / 表格内容 / 其他元素 / 通用开关，点击分区标题即可折叠展开，`?` 规则徽标仍可单独点击
 - **配置模板**：右侧“配置模板”栏选择模板一键套用；选中模板后修改参数并点击“保存模板”即可更新该模板；未选模板时按钮为“新建模板”。模板默认存于 `~/hs-words/template/` 目录（Windows：`C:\Users\<用户名>\hs-words\template\`）
-- **设置页面**：顶部“设置”打开左侧导航 + 右侧设置卡片布局（含“搜索设置项”过滤）——「常规」（外观主题、输出目录、使用说明、重置界面布局）、「配置模板」（左侧模板列表 + 右侧完整参数编辑区，可修改所选模板的全部 48 项参数后“保存模板”/“应用此模板”，支持另存为新模板、重命名、删除）、「模板与迁移」（默认模板目录 `~/hs-words/template`、自定义目录、恢复默认、打开目录、迁移旧版配置）
+- **设置页面**：顶部“设置”打开左侧导航 + 右侧设置卡片布局（含“搜索设置项”过滤）——「常规」（外观主题、输出目录、使用说明、重置界面布局）、「配置模板」（左侧模板列表 + 右侧完整参数编辑区，可修改所选模板的全部 48 项参数后“保存模板”/“应用此模板”，支持另存为新模板、重命名、删除）、「模板与迁移」（默认模板目录 `~/hs-words/template`、自定义目录、恢复默认、打开目录、迁移已有配置）
 - **输出目录**：默认保存到当前平台的下载目录（macOS/Linux：`~/Downloads`，Windows：系统“下载”Known Folder，Linux 支持 XDG 配置），可在「设置 → 常规 → 输出目录」更改/恢复默认/打开（写入 `ui.json`）；主界面「输出目录」栏可临时更改本次运行的输出目录（显示“（临时）”）。点击“开始排版”后文件直接输出到该目录，不再弹出文件/文件夹选择框；批量文件输出为 `<原文件名>_formatted.docx`，文本模式输出为 `formatted_document.docx`，目标已存在时自动追加数字后缀（`_1`、`_2`…），不覆盖已有文件（CLI 同样生效）
 - **主题切换与原生标题栏**：浅色/深色共用同一份调色板驱动样式，切换时只替换调色板并轻量刷新，无需重建整窗样式表；macOS / Windows 原生标题栏随主题同步深浅；下拉选择框弹出列表随主题样式，且不响应滚轮误改（滚轮继续滚动页面）
-- **配置迁移**：支持从旧版 `platformdirs` 目录（config.json / templates.json）及默认模板目录迁移到当前目录，不覆盖已有文件
+- **配置迁移**：支持从已有配置目录（`config.json` / `templates.json`）及默认模板目录迁移到当前目录，不覆盖已有文件
 
 ## 工程结构
 
@@ -43,7 +43,7 @@ word-formatter-pro/
 │  │  ├─ core.py                # WordProcessor：排版引擎（无 GUI 依赖）
 │  │  └─ legacy.py              # WPS/Word COM、LibreOffice soffice 转换
 │  ├─ platform/
-│  │  ├─ config_store.py        # ~/hs-words 配置/主题/下载目录解析/输出目录设置，旧版迁移
+│  │  ├─ config_store.py        # ~/hs-words 配置/主题/下载目录解析/输出目录设置，配置迁移
 │  │  ├─ paths.py               # 输出文件命名（重名自动追加 _1/_2 后缀，不覆盖已有文件）
 │  │  ├─ templates.py           # 模板文件存储（~/hs-words/template 或自定义目录）与迁移
 │  │  └─ fonts.py               # 字体探测与跨平台回退映射
@@ -101,7 +101,7 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 - 文本规则：符号标准化（小数保护、引号、省略号、括号、英文相邻保护）、Markdown 清理、三种空行模式与边界
 - 端到端 DOCX：标题/副标题识别、大纲级别、字体字号、行距、缩进分支、二级标题括号统一与段内拆分、图表标题、附件（段前分页 + 标题/副标题）、页边距、A4、奇偶页码域、表格（列宽/边框/行高/对齐优先级）
 - 引擎细节：run 重分配、字段/图片 OOXML 保护、临时文件命名与清理、旧格式缺失转换器时跳过、源文件哈希不变
-- 配置：旧键兼容（`use_times_new_roman` / `remove_blank_lines` / 空行别名）、用户配置保存与首次迁移、48 键完整性
+- 配置：兼容历史配置键（`use_times_new_roman` / `remove_blank_lines` / 空行别名）、用户配置保存与首次迁移、48 键完整性
 - 结构兼容：目录（TOC 样式/域）原样跳过、原生 Heading 1–4 样式与本地化样式名、副标题空行阈值
 - 命令行：`format` 单文件、`--version`、非法文件返回非零
 - GUI（离屏）：配置回显/采集/联动禁用、字体下拉分隔符保护、参数修改自动保存与恢复内置默认、文件去重/移除/清空、大文件夹确认、直接文本完整排版流程、批量文件完整排版流程、进度与按钮恢复
@@ -113,13 +113,13 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
   - `<home>/hs-words/ui.json`：主题模式、输出目录、自定义模板目录；
   - `<home>/hs-words/template/*.json`：配置模板（默认目录，可在设置中更改并迁移）；
   - 默认输出目录：系统下载目录（macOS/Linux `~/Downloads`，Windows 系统下载文件夹；可在设置中更改）。
-- **首次启动**：若无用户配置，会迁移可执行文件同目录或当前目录的旧版 `default_config.json`；都不存在则使用随附默认值（与旧版随附 JSON 一致，`use_custom_english_font=true`）。
-- **自动保存**：任意参数修改（含恢复默认）在停顿约 0.45 秒后自动写入上述用户配置目录的 `config.json`，关闭窗口时立即落盘；不再提供文件对话框式的“加载配置/保存配置/保存为默认”。
-- **字体回退**：原版默认字体（方正小标宋简体、仿宋_GB2312、楷体_GB2312 等）在 macOS 上通常缺失。程序启动时用 `QFontDatabase` 枚举系统字体，按 `wfp/platform/fonts.py` 的映射表自动回退（如 方正小标宋简体 → Songti SC、仿宋_GB2312 → STFangsong、楷体_GB2312 → Kaiti SC），并在日志中列出替换结果。**不捆绑任何商业字体**。命令行（`wfp format`）不启用字体回退，直接写入配置字体名。
+- **首次启动**：若无用户配置，会读取可执行文件同目录或当前目录的 `default_config.json`；都不存在则使用随附默认值（`use_custom_english_font=true`）。
+- **自动保存**：任意参数修改（含恢复默认）在停顿约 0.45 秒后自动写入上述用户配置目录的 `config.json`，关闭窗口时立即落盘。
+- **字体回退**：默认配置的中文字体（方正小标宋简体、仿宋_GB2312、楷体_GB2312 等）在 macOS 上通常缺失。程序启动时用 `QFontDatabase` 枚举系统字体，按 `wfp/platform/fonts.py` 的映射表自动回退（如 方正小标宋简体 → Songti SC、仿宋_GB2312 → STFangsong、楷体_GB2312 → Kaiti SC），并在日志中列出替换结果。**不捆绑任何商业字体**。命令行（`wfp format`）不启用字体回退，直接写入配置字体名。
 - **旧格式 `.doc/.wps`**：
   - Windows：优先 WPS/Word COM（`KWPS.Application` → `Word.Application`）转换及预处理（接受修订、自动编号转文本）；失败回退 LibreOffice。
-  - macOS：不调用 COM（与原版一致），使用 LibreOffice `soffice` 无头转换；未安装 LibreOffice 时计入"跳过"。
-- **拖拽**：PySide6 原生拖拽，macOS 与 Windows 均可拖入文件/文件夹（修复了原版 macOS 禁用拖拽的限制）。
+  - macOS：不调用 COM，使用 LibreOffice `soffice` 无头转换；未安装 LibreOffice 时计入"跳过"。
+- **拖拽**：PySide6 原生拖拽，macOS 与 Windows 均可拖入文件/文件夹。
 
 ## 打包发布
 
@@ -197,15 +197,6 @@ CI 工作流见 `.github/workflows/build.yml`：
 
 - 在 Actions 页面选择 **Build macOS arm64** → **Run workflow**，填写 `version`（如 `1.0.0`，也可填 `v1.0.0`），可选填 `release_tag` 覆盖目标 Release 标签（默认 `v<version>`）。
 - 在 `macos-15`（Apple Silicon）上执行测试 → 构建 `.app` / `wfp-cli` / arm64 `.dmg` → 冒烟测试，完成后立即把 DMG 上传到对应 Release（不等待也不影响主工作流）。
-
-## 与原版 v2.7.6 的差异
-
-- 界面由 Tkinter/ttk 改为 PySide6/Qt（视觉与交互升级，功能与字段一一对应）；版本号 3.0.0。
-- 配置目录改为平台规范目录，并兼容迁移旧 `default_config.json`；`48` 个配置键保持同名同义。
-- 新增字体回退与启动字体检查报告（不改变配置值，只影响输出 docx 的字体名）。
-- 拖拽在 macOS 上可用；命令行入口独立可用；新增用户配置路径与安装包/签名脚本。
-- 实验性隐藏键 `table_col_min_pct` / `table_col_max_pct` / `table_short_text_len` 仍保留在代码读取逻辑中。
-- 字体颜色、对齐、缩进等排版规则与原版规格逐条对齐（见 `tests/` 与 `Word-Formatter-Pro-v2.7.6-逆向分析与跨平台重构报告.md`）。
 
 ## 依赖与许可
 
