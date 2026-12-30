@@ -296,7 +296,11 @@ class TestSettingsDialog:
 
 
 class TestSettingsLayout:
-    def test_sidebar_navigation_switches_pages(self, qapp, tpl_dir):
+    def test_sidebar_navigation_switches_pages(self, qapp, tpl_dir, monkeypatch):
+        from wfp.platform import updater
+
+        # 切到“更新管理”页会触发更新日志加载，测试里不走真实网络
+        monkeypatch.setattr(updater, "fetch_releases", lambda *a, **k: ())
         dialog = SettingsDialog(
             current_config_provider=lambda: dict(DEFAULT_CONFIG),
             apply_callback=lambda name: None,

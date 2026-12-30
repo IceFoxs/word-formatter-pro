@@ -24,6 +24,8 @@ permissions:
 env:
   PYTHONUTF8: "1"
   PYTHONIOENCODING: utf-8
+  # 日志实时输出：pytest 进度点不再整行缓冲，Actions 页面可即时看到进度
+  PYTHONUNBUFFERED: "1"
   QT_QPA_PLATFORM: offscreen
 
 jobs:
