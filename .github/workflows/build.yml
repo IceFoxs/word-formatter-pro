@@ -17,7 +17,9 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # PR 和普通分支推送：同 ref 新运行自动取消旧运行，避免被排队中的旧任务阻塞；
+  # 标签 / Release / 手动指定版本：串行执行，不互相取消。
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
 
 permissions:
   contents: write
