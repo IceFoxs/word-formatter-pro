@@ -65,10 +65,15 @@ class MainWindow(QMainWindow):
         self.worker: Optional[FormatWorker] = None
         self.setWindowTitle(f"{APP_TITLE} v{__version__}")
         self.setWindowIcon(QIcon(asset_path("app_icon.png")))
-        # 自绘标题栏：隐藏系统自带标题栏与红黄绿按钮（无边框 + 透明背景），
-        # 由顶栏自绘红黄绿窗口控制按钮并在最右侧放设置按钮，macOS / Windows 外观一致。
-        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        # macOS 保留系统原生红黄绿窗口按钮（原生标题栏透明并入顶栏，标题文字隐藏），
+        # Windows / Linux 使用无边框窗口 + 自绘红黄绿按钮，保持跨平台一致外观。
+        self._use_native_titlebar = QApplication.platformName() == "cocoa"
+        if self._use_native_titlebar:
+            self.setProperty("wfpTitlebarBg", "surface")
+            self.setProperty("wfpTitlebarUnified", True)
+        else:
+            self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         self.installed_fonts = self._load_installed_fonts()
         self.font_resolver = FontResolver(self.installed_fonts)
@@ -110,10 +115,16 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
-        central = WindowRoot(self)
+        if self._use_native_titlebar:
+            # 原生标题栏由系统绘制圆角与阴影，这里不再自绘边框
+            central = QWidget(self)
+            root_margins = (0, 0, 0, 0)
+        else:
+            central = WindowRoot(self)
+            root_margins = (1, 1, 1, 1)
         central.setObjectName("AppRoot")
         root = QVBoxLayout(central)
-        root.setContentsMargins(1, 1, 1, 1)
+        root.setContentsMargins(*root_margins)
         root.setSpacing(0)
         root.addWidget(self._build_top_bar())
 
@@ -138,19 +149,27 @@ class MainWindow(QMainWindow):
     def _build_top_bar(self) -> QFrame:
         bar = QFrame(self)
         bar.setObjectName("TopBar")
-        bar.setFixedHeight(50)
         self.top_bar = bar
-        layout = QHBoxLayout(bar)
-        layout.setContentsMargins(16, 0, 12, 0)
-        layout.setSpacing(10)
-
-        # 自绘红黄绿窗口按钮（替代系统标题栏），点击功能与系统按钮一致
-        self.window_controls = WindowControls(bar)
-        self.window_controls.close_btn.clicked.connect(self.close)
-        self.window_controls.min_btn.clicked.connect(self.showMinimized)
-        self.window_controls.zoom_btn.clicked.connect(self._toggle_maximized)
-        layout.addWidget(self.window_controls, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addSpacing(4)
+        if self._use_native_titlebar:
+            # 原生红黄绿按钮位于顶部 28pt 标题栏内（中心 y≈14），
+            # 顶栏内容只占上方一行并留出红绿灯的左侧空间
+            bar.setFixedHeight(44)
+            layout = QHBoxLayout(bar)
+            layout.setContentsMargins(84, 0, 12, 16)
+            layout.setSpacing(8)
+            self.window_controls = None
+        else:
+            bar.setFixedHeight(50)
+            layout = QHBoxLayout(bar)
+            layout.setContentsMargins(16, 0, 12, 0)
+            layout.setSpacing(10)
+            # 自绘红黄绿窗口按钮（替代系统标题栏），点击功能与系统按钮一致
+            self.window_controls = WindowControls(bar)
+            self.window_controls.close_btn.clicked.connect(self.close)
+            self.window_controls.min_btn.clicked.connect(self.showMinimized)
+            self.window_controls.zoom_btn.clicked.connect(self._toggle_maximized)
+            layout.addWidget(self.window_controls, 0, Qt.AlignmentFlag.AlignVCenter)
+            layout.addSpacing(4)
 
         icon_label = QLabel(bar)
         icon_label.setObjectName("AppLogo")
@@ -175,7 +194,8 @@ class MainWindow(QMainWindow):
         # 设置按钮固定在最右边
         self.settings_btn = QPushButton(bar)
         self.settings_btn.setObjectName("IconButton")
-        self.settings_btn.setFixedSize(36, 36)
+        settings_size = 32 if self._use_native_titlebar else 36
+        self.settings_btn.setFixedSize(settings_size, settings_size)
         self.settings_btn.setIconSize(QSize(20, 20))
         self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_btn.setToolTip("设置（主题、配置模板与常用操作）")
@@ -246,6 +266,11 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event):  # noqa: N802
         """自绘标题栏交互：拖动顶栏空白处移动窗口、双击最大化/还原、拖动边缘缩放。"""
         etype = event.type()
+        if self._use_native_titlebar and obj is self.centralWidget() and etype in (
+            QEvent.Type.Move,
+            QEvent.Type.Resize,
+        ):
+            self._fill_native_titlebar_area()
         if isinstance(obj, QWidget) and obj.window() is self and etype in (
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress,
@@ -278,6 +303,29 @@ class MainWindow(QMainWindow):
                 self._toggle_maximized()
                 return True
         return super().eventFilter(obj, event)
+
+    def _fill_native_titlebar_area(self) -> None:
+        """macOS 原生一体化标题栏：NSWindow 启用 fullSizeContentView 后 Qt 仍把
+        中心控件放在标题栏下方（y=28），这里把中心控件还原为铺满整窗，
+        使自绘顶栏与系统原生红黄绿按钮处于同一行。"""
+        if not self._use_native_titlebar or getattr(self, "_filling_central", False):
+            return
+        central = self.centralWidget()
+        if central is None:
+            return
+        y_offset = central.y()
+        if y_offset <= 0:
+            return
+        self._filling_central = True
+        try:
+            QWidget.setGeometry(central, 0, 0, central.width(), self.height())
+        finally:
+            self._filling_central = False
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        if self._use_native_titlebar:
+            QTimer.singleShot(0, self._fill_native_titlebar_area)
 
     def _toggle_maximized(self) -> None:
         if self.isMaximized() or self.isFullScreen():
@@ -817,6 +865,11 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not self.styleSheet():
             apply_window_theme(self, self._current_theme_mode())
+        if self._use_native_titlebar:
+            central = self.centralWidget()
+            if central is not None:
+                central.installEventFilter(self)
+            QTimer.singleShot(0, self._fill_native_titlebar_area)
 
     def closeEvent(self, event):  # noqa: N802
         if self.is_processing:

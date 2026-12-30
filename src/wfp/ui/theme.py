@@ -1242,6 +1242,18 @@ def _apply_macos_titlebar(window: QWidget, bg_hex: str, mode: str = "light") -> 
         ):
             # NSTitlebarSeparatorStyleNone：去掉标题栏与内容之间的分隔线
             _objc_send(ns_window, "setTitlebarSeparatorStyle:", ctypes.c_long(0), restype=ctypes.c_void_p)
+        if window.property("wfpTitlebarUnified"):
+            # 一体化标题栏：隐藏标题文字，内容延伸到标题栏区域，
+            # 保留系统原生红黄绿按钮（原生 hover 符号、按压与菜单行为）
+            _objc_send(ns_window, "setTitleVisibility:", ctypes.c_long(1))
+            style = _objc_send(ns_window, "styleMask", restype=ctypes.c_ulong) or 0
+            full_size_content = 1 << 15  # NSWindowStyleMaskFullSizeContentView
+            if not (int(style) & full_size_content):
+                _objc_send(
+                    ns_window,
+                    "setStyleMask:",
+                    ctypes.c_ulong(int(style) | full_size_content),
+                )
         _objc_send(ns_window, "invalidateShadow", restype=ctypes.c_void_p)
     except Exception:
         pass
