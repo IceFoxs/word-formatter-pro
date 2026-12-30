@@ -123,6 +123,38 @@ GEAR_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" w
 """
 
 
+# 设置侧栏导航与搜索框的线性图标（单色描边，运行时按主题着色）
+NAV_ICON_SVGS = {
+    "search.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <circle cx="11" cy="11" r="6.5"/>
+  <path d="M20 20l-4.2-4.2"/>
+</svg>
+""",
+    "nav_general.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M4 7h16M4 12h16M4 17h16"/>
+  <circle cx="9.5" cy="7" r="2.1" fill="#000000" stroke="none"/>
+  <circle cx="15" cy="12" r="2.1" fill="#000000" stroke="none"/>
+  <circle cx="8.5" cy="17" r="2.1" fill="#000000" stroke="none"/>
+</svg>
+""",
+    "nav_templates.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/>
+  <path d="M9.5 4.5v15"/>
+  <path d="M12.8 9h4.4M12.8 12.5h4.4"/>
+</svg>
+""",
+    "nav_storage.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M3.5 7.6a2 2 0 0 1 2-2h3.8l2 2.2h7.2a2 2 0 0 1 2 2v7.6a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>
+</svg>
+""",
+    "nav_updates.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M20.2 12a8.2 8.2 0 1 1-2.5-5.9"/>
+  <path d="M20.4 4.2v5.2h-5.2"/>
+</svg>
+""",
+}
+
+
 def write_assets() -> None:
     ASSETS.mkdir(parents=True, exist_ok=True)
     PACKAGING_ICONS.mkdir(parents=True, exist_ok=True)
@@ -132,6 +164,8 @@ def write_assets() -> None:
     icon.save(ASSETS / "app_icon.png")
     (ASSETS / "app_icon.svg").write_text(APP_ICON_SVG, encoding="utf-8")
     (ASSETS / "settings.svg").write_text(GEAR_ICON_SVG, encoding="utf-8")
+    for name, svg in NAV_ICON_SVGS.items():
+        (ASSETS / name).write_text(svg, encoding="utf-8")
     make_check_asset().save(ASSETS / "check.png")
     make_arrow_down_asset().save(ASSETS / "arrow_down.png")
     make_arrow_down_asset(color=(148, 163, 184, 255)).save(ASSETS / "arrow_down_light.png")

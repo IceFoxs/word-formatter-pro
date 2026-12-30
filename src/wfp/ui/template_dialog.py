@@ -5,8 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from PySide6.QtCore import Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -42,14 +42,107 @@ from ..version import (
     about_info_text,
 )
 from .params_panel import ParamsPanel
-from .theme import apply_window_theme, normalize_theme_mode, render_svg_pixmap
+from .theme import (
+    apply_window_theme,
+    normalize_theme_mode,
+    render_svg_pixmap,
+    tokens_for,
+)
 from .update_manager import UpdateManager
 from .widgets import ElidedLabel, ToggleSwitch, WheelSafeComboBox
+
+
+class _SettingsNavList(QListWidget):
+    """侧栏导航列表：支持分组分隔线，以及把“关于”固定到侧栏底部。
+
+    列表里插入一个不可选中、不可见的占位项（spacer），其高度随侧栏高度
+    自动伸缩，使最后一项“关于”始终贴近底部；搜索过滤时占位高度同步收缩。
+    """
+
+    SPACER_KEY = "__spacer__"
+
+    def __init__(self, parent: Optional[QWidget] = None, row_height: int = 44):
+        super().__init__(parent)
+        self._row_height = int(row_height)
+        self._spacer_row = -1
+        self._divider_rows: List[int] = []
+        self._divider_color = QColor("#E3E9F2")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setIconSize(QSize(18, 18))
+
+    def set_divider_rows(self, rows) -> None:
+        self._divider_rows = list(rows)
+        self.viewport().update()
+
+    def set_divider_color(self, color: str) -> None:
+        self._divider_color = QColor(color)
+        self.viewport().update()
+
+    def set_spacer_row(self, row: int) -> None:
+        self._spacer_row = int(row)
+        self._fit_spacer()
+
+    def refresh_layout(self) -> None:
+        self._fit_spacer()
+        self.viewport().update()
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._fit_spacer()
+
+    def _fit_spacer(self) -> None:
+        row = self._spacer_row
+        if row < 0 or row >= self.count():
+            return
+        visible = sum(
+            1
+            for index in range(self.count())
+            if index != row and not self.item(index).isHidden()
+        )
+        available = self.viewport().height() - visible * self._row_height - 10
+        height = max(12, int(available))
+        spacer = self.item(row)
+        hint = spacer.sizeHint()
+        if hint.height() != height:
+            hint.setHeight(height)
+            spacer.setSizeHint(hint)
+
+    def paintEvent(self, event):  # noqa: N802
+        super().paintEvent(event)
+        if not self._divider_rows:
+            return
+        painter = QPainter(self.viewport())
+        pen = QPen(self._divider_color)
+        pen.setWidth(1)
+        painter.setPen(pen)
+        for row in self._divider_rows:
+            if row < 0 or row >= self.count():
+                continue
+            item = self.item(row)
+            if item is None or item.isHidden():
+                continue
+            rect = self.visualItemRect(item)
+            if not rect.isValid() or rect.height() <= 0:
+                continue
+            y = rect.top()
+            painter.drawLine(rect.left() + 10, y, rect.right() - 10, y)
+        painter.end()
 
 
 class SettingsDialog(QDialog):
     """Settings: left nav (常规 / 配置模板 / 模板与迁移 / 更新管理 / 关于) + cards."""
 
+    NAV_ROW_HEIGHT = 44
+    NAV_GROUP_STARTS = ("templates", "updates")
+    NAV_ICONS = {
+        "general": "nav_general.svg",
+        "templates": "nav_templates.svg",
+        "storage": "nav_storage.svg",
+        "updates": "nav_updates.svg",
+        "about": "app_icon.svg",
+    }
     NAV_ITEMS = (
         ("general", "常规", ("外观", "主题", "输出", "目录", "保存", "展示", "布局", "帮助", "说明", "重置")),
         ("templates", "配置模板", ("模板", "保存", "编辑", "参数", "重命名", "删除")),
@@ -123,39 +216,73 @@ class SettingsDialog(QDialog):
     def _build_sidebar(self) -> QWidget:
         sidebar = QWidget(self)
         sidebar.setObjectName("SettingsSidebar")
-        sidebar.setFixedWidth(210)
+        sidebar.setFixedWidth(224)
         layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(0, 4, 0, 4)
+        layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(10)
 
         self.search_edit = QLineEdit(sidebar)
         self.search_edit.setObjectName("SettingsSearch")
-        self.search_edit.setPlaceholderText("搜索设置项")
+        self.search_edit.setPlaceholderText("搜索设置")
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setMinimumHeight(36)
+        self.search_edit.setMinimumHeight(38)
         self.search_edit.textChanged.connect(self._on_search_changed)
+        self.search_icon_action = self.search_edit.addAction(
+            QIcon(), QLineEdit.ActionPosition.LeadingPosition
+        )
+        self.search_icon_action.setEnabled(False)  # 仅作图标展示，不响应点击
         layout.addWidget(self.search_edit)
 
-        section_label = QLabel("设置", sidebar)
-        section_label.setObjectName("SettingsNavSection")
-        layout.addWidget(section_label)
-
-        self.nav_list = QListWidget(sidebar)
+        self.nav_list = _SettingsNavList(sidebar, row_height=self.NAV_ROW_HEIGHT)
         self.nav_list.setObjectName("SettingsNav")
-        self.nav_list.setFrameShape(QFrame.Shape.NoFrame)
-        self.nav_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.nav_list.setMinimumWidth(196)
+        self.nav_list.setMinimumWidth(190)
+        divider_rows: List[int] = []
+        spacer_row = -1
         for key, label, keywords in self.NAV_ITEMS:
+            if key in self.NAV_GROUP_STARTS:
+                divider_rows.append(self.nav_list.count())
+            if key == "about":
+                # 占位项把“关于”顶到侧栏底部，高度随侧栏高度自适应
+                spacer = QListWidgetItem("")
+                spacer.setFlags(Qt.ItemFlag.NoItemFlags)
+                spacer.setData(Qt.ItemDataRole.UserRole, _SettingsNavList.SPACER_KEY)
+                spacer.setSizeHint(QSize(1, 12))
+                spacer_row = self.nav_list.count()
+                self.nav_list.addItem(spacer)
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, key)
             item.setData(Qt.ItemDataRole.UserRole + 1, " ".join((label,) + keywords))
-            item.setSizeHint(item.sizeHint().expandedTo(item.sizeHint().__class__(196, 42)))
+            item.setSizeHint(QSize(190, self.NAV_ROW_HEIGHT))
             self.nav_list.addItem(item)
+        self.nav_list.set_divider_rows(divider_rows)
+        self.nav_list.set_spacer_row(spacer_row)
         self.nav_list.setCurrentRow(0)
         self.nav_list.currentRowChanged.connect(self._on_nav_changed)
-        layout.addWidget(self.nav_list)
-        layout.addStretch(1)
+        layout.addWidget(self.nav_list, 1)
+        self._refresh_nav_icons()
         return sidebar
+
+    def _refresh_nav_icons(self) -> None:
+        """按当前主题给侧栏搜索/导航图标着色并更新分组分隔线颜色。"""
+        if not hasattr(self, "nav_list"):
+            return
+        tokens = tokens_for(self._resolve_theme_mode())
+        icon_color = tokens.get("text_body", "#334155")
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        for name in {self.NAV_ICONS[key] for key, _, _ in self.NAV_ITEMS} | {"search.svg"}:
+            keep_color = name == "app_icon.svg"
+            pixmap = render_svg_pixmap(
+                name, 18, 18, dpr, None if keep_color else icon_color
+            )
+            icon = QIcon(pixmap)
+            if name == "search.svg":
+                self.search_icon_action.setIcon(icon)
+                continue
+            for row in range(self.nav_list.count()):
+                item = self.nav_list.item(row)
+                if self.NAV_ICONS.get(item.data(Qt.ItemDataRole.UserRole)) == name:
+                    item.setIcon(icon)
+        self.nav_list.set_divider_color(tokens.get("border", "#E3E9F2"))
 
     def _build_content(self) -> QVBoxLayout:
         wrapper = QVBoxLayout()
@@ -1038,11 +1165,14 @@ class SettingsDialog(QDialog):
         parent = self.parentWidget()
         if not self.styleSheet() and (parent is None or not parent.styleSheet()):
             apply_window_theme(self, self._resolve_theme_mode())
+        self._refresh_nav_icons()
 
     def _on_nav_changed(self, row: int) -> None:
         if row < 0:
             return
         key = self.nav_list.item(row).data(Qt.ItemDataRole.UserRole)
+        if key == _SettingsNavList.SPACER_KEY:
+            return
         mapping = {"general": 0, "templates": 1, "storage": 2, "updates": 3, "about": 4}
         self.stack.setCurrentIndex(mapping.get(key, 0))
         if key == "templates":
@@ -1056,6 +1186,8 @@ class SettingsDialog(QDialog):
         first_visible = -1
         for row in range(self.nav_list.count()):
             item = self.nav_list.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == _SettingsNavList.SPACER_KEY:
+                continue
             haystack = str(item.data(Qt.ItemDataRole.UserRole + 1) or item.text()).lower()
             visible = not query or query in haystack
             item.setHidden(not visible)
@@ -1065,6 +1197,7 @@ class SettingsDialog(QDialog):
             item = self.nav_list.item(current_row) if current_row >= 0 else None
             if item is None or item.isHidden():
                 self.nav_list.setCurrentRow(first_visible)
+        self.nav_list.refresh_layout()
 
     # ------------------------------------------------------------------ data helpers
     def _selected_name(self) -> Optional[str]:
@@ -1136,6 +1269,7 @@ class SettingsDialog(QDialog):
         mode = self.theme_combo.itemData(index)
         if self._on_theme_change is not None and mode:
             self._on_theme_change(str(mode))
+        self._refresh_nav_icons()
 
     def _on_help_clicked(self) -> None:
         if self._on_show_help is not None:

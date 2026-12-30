@@ -712,23 +712,20 @@ QDialog#SettingsDialog {
     background: @app_bg;
 }
 QWidget#SettingsSidebar {
-    background: transparent;
+    background: @surface;
+    border-right: 1px solid @border;
 }
 QLineEdit#SettingsSearch {
-    background: @surface;
+    background: @surface_muted;
     border: 1px solid @border;
     border-radius: 10px;
-    padding: 7px 12px;
+    padding: 6px 10px 6px 4px;
     color: @text;
     font-size: 12.5px;
 }
 QLineEdit#SettingsSearch:focus {
     border: 1px solid @primary;
-}
-QLabel#SettingsNavSection {
-    color: @text_faint;
-    font-size: 11.5px;
-    padding: 4px 6px 0px 6px;
+    background: @surface;
 }
 QListWidget#SettingsNav {
     background: transparent;
@@ -737,7 +734,7 @@ QListWidget#SettingsNav {
     outline: 0;
 }
 QListWidget#SettingsNav::item {
-    padding: 10px 12px;
+    padding: 0px 10px;
     border-radius: 9px;
     color: @text_body;
     font-size: 13px;

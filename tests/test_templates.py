@@ -17,6 +17,31 @@ from wfp.ui.app import create_app
 from wfp.ui.template_dialog import SettingsDialog
 
 
+def _nav_labels(dialog, visible_only: bool = False):
+    """导航列表中的真实导航项文本（跳过用于顶到底部的占位项）。"""
+    nav = dialog.nav_list
+    labels = []
+    for row in range(nav.count()):
+        item = nav.item(row)
+        if item.data(Qt.ItemDataRole.UserRole) == "__spacer__":
+            continue
+        if visible_only and item.isHidden():
+            continue
+        labels.append(item.text())
+    return labels
+
+
+def _nav_row(dialog, label: str) -> int:
+    nav = dialog.nav_list
+    for row in range(nav.count()):
+        item = nav.item(row)
+        if item.data(Qt.ItemDataRole.UserRole) == "__spacer__":
+            continue
+        if item.text() == label:
+            return row
+    raise AssertionError(f"导航项不存在：{label}")
+
+
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance()
@@ -306,13 +331,51 @@ class TestSettingsLayout:
             apply_callback=lambda name: None,
         )
         dialog.show()
-        labels = [dialog.nav_list.item(i).text() for i in range(dialog.nav_list.count())]
+        labels = _nav_labels(dialog)
         assert labels == ["常规", "配置模板", "模板与迁移", "更新管理", "关于"]
         assert dialog.stack.currentIndex() == 0
-        for index in (1, 2, 3, 4):
-            dialog.nav_list.setCurrentRow(index)
+        for label, index in (("配置模板", 1), ("模板与迁移", 2), ("更新管理", 3), ("关于", 4)):
+            dialog.nav_list.setCurrentRow(_nav_row(dialog, label))
             assert dialog.stack.currentIndex() == index
         assert dialog.nav_list.width() > 150
+        dialog.close()
+
+    def test_sidebar_nav_icons_groups_and_about_pinned_bottom(self, qapp, tpl_dir, monkeypatch):
+        from PySide6.QtWidgets import QLabel
+
+        from wfp.platform import updater
+
+        monkeypatch.setattr(updater, "fetch_releases", lambda *a, **k: ())
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+        )
+        dialog.show()
+        for _ in range(10):
+            QApplication.processEvents()
+        nav = dialog.nav_list
+        # 每个导航项都有图标，搜索框也带图标
+        for row in range(nav.count()):
+            item = nav.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == "__spacer__":
+                continue
+            assert not item.icon().isNull(), item.text()
+        assert not dialog.search_icon_action.icon().isNull()
+        assert dialog.search_edit.placeholderText() == "搜索设置"
+        # 分组分隔线与旧“设置”分组标题已移除
+        assert nav._divider_rows == [_nav_row(dialog, "配置模板"), _nav_row(dialog, "更新管理")]
+        assert not [label for label in dialog.findChildren(QLabel, "SettingsNavSection")]
+        # 所有导航项完整可见，“关于”固定在侧栏底部
+        viewport = nav.viewport().rect()
+        for row in range(nav.count()):
+            item = nav.item(row)
+            if item.data(Qt.ItemDataRole.UserRole) == "__spacer__":
+                continue
+            rect = nav.visualItemRect(item)
+            assert rect.top() >= 0 and rect.bottom() <= viewport.height(), item.text()
+        about_rect = nav.visualItemRect(nav.item(_nav_row(dialog, "关于")))
+        assert about_rect.bottom() >= viewport.height() - 12
+        assert nav.verticalScrollBar().maximum() == 0
         dialog.close()
 
     def test_templates_editor_is_built_lazily(self, qapp, tpl_dir):
@@ -325,7 +388,7 @@ class TestSettingsLayout:
         # 常规页不构建重型参数编辑器，避免切换主题/打开设置时重建数百控件
         assert dialog._editor is None
         assert dialog.template_list.count() == 1
-        dialog.nav_list.setCurrentRow(1)
+        dialog.nav_list.setCurrentRow(_nav_row(dialog, "配置模板"))
         assert dialog._editor is not None
         assert dialog.editor.collect_config()["margin_top"] == pytest.approx(2.2)
         dialog.close()
@@ -337,36 +400,23 @@ class TestSettingsLayout:
         )
         dialog.show()
         dialog.search_edit.setText("迁移")
-        visible = [
-            dialog.nav_list.item(i).text()
-            for i in range(dialog.nav_list.count())
-            if not dialog.nav_list.item(i).isHidden()
-        ]
-        assert visible == ["模板与迁移"]
+        assert _nav_labels(dialog, visible_only=True) == ["模板与迁移"]
         assert dialog.stack.currentIndex() == 2
 
         dialog.search_edit.setText("主题")
-        visible = [
-            dialog.nav_list.item(i).text()
-            for i in range(dialog.nav_list.count())
-            if not dialog.nav_list.item(i).isHidden()
-        ]
-        assert visible == ["常规"]
+        assert _nav_labels(dialog, visible_only=True) == ["常规"]
         assert dialog.stack.currentIndex() == 0
 
         dialog.search_edit.setText("输出")
-        visible = [
-            dialog.nav_list.item(i).text()
-            for i in range(dialog.nav_list.count())
-            if not dialog.nav_list.item(i).isHidden()
-        ]
-        assert visible == ["常规"]
+        assert _nav_labels(dialog, visible_only=True) == ["常规"]
 
         dialog.search_edit.setText("不存在的关键词")
-        assert all(dialog.nav_list.item(i).isHidden() for i in range(dialog.nav_list.count()))
+        assert _nav_labels(dialog, visible_only=True) == []
 
         dialog.search_edit.setText("")
-        assert all(not dialog.nav_list.item(i).isHidden() for i in range(dialog.nav_list.count()))
+        assert _nav_labels(dialog, visible_only=True) == [
+            "常规", "配置模板", "模板与迁移", "更新管理", "关于",
+        ]
         dialog.close()
 
 
@@ -422,12 +472,7 @@ class TestAboutPage:
         )
         dialog.show()
         dialog.search_edit.setText("版本")
-        visible = [
-            dialog.nav_list.item(i).text()
-            for i in range(dialog.nav_list.count())
-            if not dialog.nav_list.item(i).isHidden()
-        ]
-        assert visible == ["关于"]
+        assert _nav_labels(dialog, visible_only=True) == ["关于"]
         assert dialog.stack.currentIndex() == 4
 
         assert dialog.about_version_chip.text() == f"v{version.__version__}"
@@ -448,7 +493,7 @@ class TestAboutPage:
             apply_callback=lambda name: None,
         )
         dialog.show()
-        dialog.nav_list.setCurrentRow(4)
+        dialog.nav_list.setCurrentRow(_nav_row(dialog, "关于"))
         dialog.copy_info_btn.click()
         clipboard_text = QApplication.clipboard().text()
         assert clipboard_text == version.about_info_text()
@@ -524,11 +569,7 @@ class TestUpdateManagementUI:
         assert opened == [updater.RELEASES_PAGE_URL]
 
         dialog.search_edit.setText("更新")
-        visible = [
-            dialog.nav_list.item(i).text()
-            for i in range(dialog.nav_list.count())
-            if not dialog.nav_list.item(i).isHidden()
-        ]
+        visible = _nav_labels(dialog, visible_only=True)
         assert "更新管理" in visible
         assert "关于" not in visible
         dialog.close()
