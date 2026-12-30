@@ -1,0 +1,125 @@
+name: Build installers
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  build:
+    name: Build ${{ matrix.artifact }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15        # Apple Silicon (arm64)
+            artifact: macos-arm64
+          - os: macos-15-intel  # Intel (x86_64)
+            artifact: macos-x64
+          - os: windows-latest  # Windows x64
+            artifact: windows-x64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev,win]"
+
+      - name: Run tests
+        run: python -m pytest -q
+
+      - name: Install Inno Setup (Windows)
+        if: runner.os == 'Windows'
+        run: choco install innosetup -y --no-progress
+
+      - name: Build macOS app, CLI and DMG
+        if: runner.os == 'macOS'
+        run: bash packaging/macos/build_macos.sh
+
+      - name: Build Windows app, CLI, portable zip and installer
+        if: runner.os == 'Windows'
+        run: ./packaging/windows/build_windows.ps1
+
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          printf '标题\n\n正文内容\n\n一、总体要求\n' > smoke.txt
+          dist/wfp-cli format smoke.txt -o smoke_out
+          test -f smoke_out/smoke_formatted.docx
+          rm -f smoke_gui.txt
+          WFP_SMOKE_TEST=1 WFP_SMOKE_OUTPUT="$PWD/smoke_gui.txt" \
+            dist/WordFormatterPro.app/Contents/MacOS/WordFormatterPro
+          test "$(cat smoke_gui.txt)" = "OK"
+          ls -lh dist/*.dmg
+
+      - name: Smoke test (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          "标题`n`n正文内容`n`n一、总体要求" | Set-Content -Encoding UTF8 smoke.txt
+          dist\wfp-cli.exe format smoke.txt -o smoke_out
+          if (-not (Test-Path smoke_out\smoke_formatted.docx)) { throw "smoke output missing" }
+          $env:WFP_SMOKE_TEST = "1"
+          $env:WFP_SMOKE_OUTPUT = "$PWD\smoke_gui.txt"
+          $p = Start-Process -FilePath "dist\WordFormatterPro\WordFormatterPro.exe" -PassThru -Wait -WorkingDirectory (Get-Location)
+          if ($p.ExitCode -ne 0) { throw "packaged app exited with $($p.ExitCode)" }
+          if ((Get-Content smoke_gui.txt -Raw).Trim() -ne "OK") { throw "packaged app smoke failed" }
+          if (-not (Get-ChildItem dist -Filter "*Setup*.exe")) { throw "installer was not generated" }
+          if (-not (Get-ChildItem dist -Filter "*-portable.zip")) { throw "portable zip was not generated" }
+          Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Upload installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: WordFormatterPro-${{ matrix.artifact }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*Setup*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

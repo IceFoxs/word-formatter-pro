@@ -7,9 +7,10 @@ cd "$ROOT"
 
 PYTHON="${PYTHON:-$ROOT/.venv/bin/python}"
 if [[ ! -x "$PYTHON" ]]; then
-  PYTHON="$(command -v python3)"
+  # 允许通过 PYTHON=python 这类命令名指定，或回退到环境中的 python3 / python
+  PYTHON="$(command -v "$PYTHON" 2>/dev/null || command -v python3 || command -v python || true)"
 fi
-if ! "$PYTHON" -c "import PySide6, PyInstaller, docx" >/dev/null 2>&1; then
+if [[ -z "$PYTHON" ]] || ! "$PYTHON" -c "import PySide6, PyInstaller, docx" >/dev/null 2>&1; then
   echo "Missing build dependencies. Run: python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'" >&2
   exit 1
 fi
