@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -30,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from ..platform import config_store
 from ..platform import templates as template_store
+from ..platform import updater
 from ..version import (
     APP_NAME,
     LICENSE_NAME,
@@ -41,16 +43,18 @@ from ..version import (
 )
 from .params_panel import ParamsPanel
 from .theme import apply_window_theme, normalize_theme_mode, render_svg_pixmap
-from .widgets import ElidedLabel, WheelSafeComboBox
+from .update_manager import UpdateManager
+from .widgets import ElidedLabel, ToggleSwitch, WheelSafeComboBox
 
 
 class SettingsDialog(QDialog):
-    """Settings: left nav (常规 / 配置模板 / 模板与迁移 / 关于) + grouped cards on the right."""
+    """Settings: left nav (常规 / 配置模板 / 模板与迁移 / 更新管理 / 关于) + cards."""
 
     NAV_ITEMS = (
         ("general", "常规", ("外观", "主题", "输出", "目录", "保存", "展示", "布局", "帮助", "说明", "重置")),
         ("templates", "配置模板", ("模板", "保存", "编辑", "参数", "重命名", "删除")),
         ("storage", "模板与迁移", ("目录", "路径", "迁移", "导入", "存储", "旧版")),
+        ("updates", "更新管理", ("更新", "检查", "下载", "日志", "升级", "自动", "新版", "安装", "github")),
         ("about", "关于", ("关于", "版本", "构建", "运行时", "平台", "许可", "开源", "仓库", "反馈", "license")),
     )
 
@@ -67,6 +71,7 @@ class SettingsDialog(QDialog):
         on_output_dir_change: Optional[Callable[[], None]] = None,
         installed_fonts: Optional[List[str]] = None,
         on_help: Optional[Callable[[str, str], None]] = None,
+        update_manager: Optional[UpdateManager] = None,
         parent: Optional[QWidget] = None,
     ):
         super().__init__(parent)
@@ -86,12 +91,19 @@ class SettingsDialog(QDialog):
         self._editor_container: Optional[QWidget] = None
         self._editor_layout: Optional[QVBoxLayout] = None
         self._copy_reset_timer: Optional[QTimer] = None
+        self.update_manager = update_manager or UpdateManager(self, log_callback=self._log)
+        self._release_rows: List[QWidget] = []
+        self._releases_requested = False
 
         self.setObjectName("SettingsDialog")
         self.setWindowTitle("设置")
         self.setMinimumSize(1000, 680)
         self.resize(1120, 780)
         self._build_ui()
+        self.update_manager.state_changed.connect(self._refresh_update_section)
+        self.update_manager.releases_changed.connect(self._rebuild_release_list)
+        self._refresh_update_section()
+        self._rebuild_release_list()
         self._reload()
 
     # ------------------------------------------------------------------ UI skeleton
@@ -154,10 +166,12 @@ class SettingsDialog(QDialog):
         self.general_page = self._build_general_page()
         self.templates_page = self._build_templates_page()
         self.storage_page = self._build_storage_page()
+        self.updates_page = self._build_updates_page()
         self.about_page = self._build_about_page()
         self.stack.addWidget(self.general_page)
         self.stack.addWidget(self.templates_page)
         self.stack.addWidget(self.storage_page)
+        self.stack.addWidget(self.updates_page)
         self.stack.addWidget(self.about_page)
         wrapper.addWidget(self.stack, 1)
         return wrapper
@@ -464,6 +478,414 @@ class SettingsDialog(QDialog):
         layout.addStretch(1)
         return page
 
+    # ---- page: 更新管理 ----
+    def _build_updates_page(self) -> QWidget:
+        from ..version import __version__
+
+        page = QWidget(self)
+        page.setObjectName("SettingsPage")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(4, 2, 4, 0)
+        page_layout.setSpacing(8)
+
+        scroll = self._scroll_page(page)
+        content = QWidget()
+        content.setObjectName("SettingsPageContent")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(2, 4, 8, 12)
+        layout.setSpacing(8)
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll, 1)
+
+        title = QLabel("更新管理", content)
+        title.setObjectName("SettingsPageTitle")
+        layout.addWidget(title)
+
+        card = self._card(content)
+        source_chip = QLabel("GitHub Releases", card)
+        source_chip.setObjectName("SettingValueChip")
+        self._setting_row(
+            card,
+            "更新源",
+            "软件更新与版本日志来自 GitHub Releases；没有可用的更新源（接口受限或不可达）时，自动改从 Release 页面直接下载安装包。下载在本机后台进行，不影响当前操作。",
+            source_chip,
+            first=True,
+        )
+
+        self.auto_check_switch = ToggleSwitch(card)
+        self.auto_check_switch.setObjectName("AutoCheckSwitch")
+        self.auto_check_switch.setChecked(self.update_manager.auto_check)
+        self.auto_check_switch.setToolTip("启动 5 秒后及每小时检查一次更新")
+        self.auto_check_switch.toggled.connect(self.update_manager.set_auto_check_enabled)
+        self._setting_row(
+            card,
+            "自动检查",
+            "启动 5 秒后及每小时检查一次更新；更新服务器能看到你的 IP 地址。",
+            self.auto_check_switch,
+        )
+
+        self.auto_download_switch = ToggleSwitch(card)
+        self.auto_download_switch.setObjectName("AutoDownloadSwitch")
+        self.auto_download_switch.setChecked(self.update_manager.auto_download)
+        self.auto_download_switch.setToolTip("发现新版本后在后台下载，完成后提示安装")
+        self.auto_download_switch.toggled.connect(
+            self.update_manager.set_auto_download_enabled
+        )
+        self._setting_row(
+            card,
+            "自动下载更新",
+            "发现新版本后在后台下载，完成后提示安装。",
+            self.auto_download_switch,
+        )
+
+        button_box = QWidget(card)
+        button_layout = QHBoxLayout(button_box)
+        button_layout.setContentsMargins(0, 0, 0, 0)
+        button_layout.setSpacing(8)
+        self.check_update_btn = self._make_button("立即检查", self._on_check_update_clicked)
+        self.check_update_btn.setMinimumWidth(96)
+        self.update_now_btn = self._make_button("更新", self._on_update_button_clicked)
+        self.update_now_btn.setMinimumWidth(80)
+        button_layout.addWidget(self.check_update_btn)
+        button_layout.addWidget(self.update_now_btn)
+        check_row = self._setting_row(
+            card,
+            "检查更新",
+            f"当前版本 v{__version__}，尚未检查更新。",
+            button_box,
+        )
+        self.update_status_label = check_row.findChild(QLabel, "SettingRowDesc")
+        if self.update_status_label is not None:
+            self.update_status_label.setObjectName("UpdateStatusLabel")
+            self.update_status_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+
+        progress_wrap = QWidget(card)
+        progress_wrap.setObjectName("SettingRow")
+        progress_layout = QVBoxLayout(progress_wrap)
+        progress_layout.setContentsMargins(16, 0, 16, 12)
+        progress_layout.setSpacing(0)
+        self.update_progress = QProgressBar(progress_wrap)
+        self.update_progress.setObjectName("UpdateProgress")
+        self.update_progress.setFixedHeight(8)
+        self.update_progress.setTextVisible(False)
+        self.update_progress.setRange(0, 100)
+        self.update_progress.setVisible(False)
+        progress_layout.addWidget(self.update_progress)
+        card.layout().addWidget(progress_wrap)
+        layout.addWidget(card)
+
+        layout.addWidget(self._section_label("更新日志", content))
+        self.releases_card = self._card(content)
+        layout.addWidget(self.releases_card)
+
+        footer = QWidget(content)
+        footer_layout = QHBoxLayout(footer)
+        footer_layout.setContentsMargins(0, 4, 0, 0)
+        footer_layout.setSpacing(8)
+        footer_layout.addStretch(1)
+        self.load_more_releases_btn = self._make_button(
+            "加载更多", self._on_load_more_releases
+        )
+        self.load_more_releases_btn.setMinimumWidth(96)
+        self.open_releases_btn = self._make_button("在官网查看", self._on_open_releases)
+        self.open_releases_btn.setMinimumWidth(104)
+        footer_layout.addWidget(self.load_more_releases_btn)
+        footer_layout.addWidget(self.open_releases_btn)
+        layout.addWidget(footer)
+        layout.addStretch(1)
+        return page
+
+    @staticmethod
+    def _clear_layout(layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+            child = item.layout()
+            if child is not None:
+                SettingsDialog._clear_layout(child)
+
+    @staticmethod
+    def _format_release_date(published_at: str) -> str:
+        from datetime import datetime
+
+        raw = str(published_at or "").strip()
+        if not raw:
+            return "未知日期"
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            return f"{dt.year}年{dt.month}月{dt.day}日"
+        except ValueError:
+            return raw[:10]
+
+    def _build_release_row(self, parent: QWidget, release, current_key, is_newest: bool) -> QWidget:
+        from ..version import __version__
+
+        row = QWidget(parent)
+        row.setObjectName("ReleaseRow")
+        outer = QVBoxLayout(row)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        header = QWidget(row)
+        header.setObjectName("ReleaseHeader")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(16, 10, 12, 10)
+        header_layout.setSpacing(10)
+        version_chip = QLabel(f"v{release.version}", header)
+        version_chip.setObjectName("ReleaseVersionChip")
+        header_layout.addWidget(version_chip)
+        new_badge = None
+        if is_newest and updater.is_newer_version(release.version, __version__):
+            new_badge = QLabel("NEW", header)
+            new_badge.setObjectName("ReleaseNewBadge")
+            header_layout.addWidget(new_badge)
+        date_label = QLabel(f"发布于 {self._format_release_date(release.published_at)}", header)
+        date_label.setObjectName("ReleaseDate")
+        header_layout.addWidget(date_label)
+        header_layout.addStretch(1)
+        toggle_btn = QPushButton("⌄", header)
+        toggle_btn.setObjectName("ReleaseToggleButton")
+        toggle_btn.setFixedSize(28, 28)
+        toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        toggle_btn.setToolTip("展开更新说明")
+        header_layout.addWidget(toggle_btn)
+        outer.addWidget(header)
+
+        details = QLabel(release.notes or "暂无更新说明。", row)
+        details.setObjectName("ReleaseNotes")
+        details.setWordWrap(True)
+        details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        details.setVisible(False)
+        outer.addWidget(details)
+
+        state = {"expanded": False}
+
+        def toggle() -> None:
+            state["expanded"] = not state["expanded"]
+            details.setVisible(state["expanded"])
+            toggle_btn.setText("⌃" if state["expanded"] else "⌄")
+            toggle_btn.setToolTip("收起更新说明" if state["expanded"] else "展开更新说明")
+
+        toggle_btn.clicked.connect(toggle)
+        row.release = release
+        row.header = header
+        row.details = details
+        row.toggle_btn = toggle_btn
+        row.version_chip = version_chip
+        row.new_badge = new_badge
+        row.toggle = toggle
+        return row
+
+    def _rebuild_release_list(self) -> None:
+        from ..version import __version__
+
+        card = getattr(self, "releases_card", None)
+        if card is None:
+            return
+        layout = card.layout()
+        self._clear_layout(layout)
+        self._release_rows = []
+        manager = self.update_manager
+        if manager.releases_loading and not manager.releases:
+            label = QLabel("正在加载更新日志…", card)
+            label.setObjectName("UpdateStatusLabel")
+            label.setContentsMargins(16, 14, 16, 14)
+            layout.addWidget(label)
+        elif manager.releases_error and not manager.releases:
+            label = QLabel(
+                manager.releases_error + "可点击“在官网查看”浏览发布记录。", card
+            )
+            label.setObjectName("UpdateStatusLabel")
+            label.setProperty("state", "error")
+            label.setWordWrap(True)
+            label.setContentsMargins(16, 14, 16, 14)
+            layout.addWidget(label)
+        elif not manager.releases:
+            label = QLabel("暂无发布记录。", card)
+            label.setObjectName("UpdateStatusLabel")
+            label.setContentsMargins(16, 14, 16, 14)
+            layout.addWidget(label)
+        else:
+            current_key = updater.parse_version(__version__)
+            for index, release in enumerate(manager.releases):
+                if index > 0:
+                    line = QFrame(card)
+                    line.setObjectName("HLine")
+                    line.setFixedHeight(1)
+                    line.setSizePolicy(
+                        QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+                    )
+                    layout.addWidget(line)
+                row = self._build_release_row(card, release, current_key, index == 0)
+                layout.addWidget(row)
+                self._release_rows.append(row)
+        if hasattr(self, "load_more_releases_btn"):
+            has_releases = bool(manager.releases)
+            self.load_more_releases_btn.setVisible(
+                has_releases and (manager.releases_has_more or manager.releases_loading)
+            )
+            self.load_more_releases_btn.setEnabled(not manager.releases_loading)
+            self.load_more_releases_btn.setText(
+                "加载中…" if manager.releases_loading else "加载更多"
+            )
+
+    def _ensure_updates_loaded(self) -> None:
+        manager = self.update_manager
+        if not self._releases_requested or (
+            manager.releases_error
+            and not manager.releases
+            and not manager.releases_loading
+        ):
+            self._releases_requested = True
+            manager.load_releases(reset=True)
+
+    def _refresh_update_section(self) -> None:
+        label = getattr(self, "update_status_label", None)
+        if label is None:
+            return
+        from ..version import __version__
+
+        manager = self.update_manager
+        state = "info"
+        if manager.installing:
+            text = "正在安装更新…"
+        elif manager.downloading:
+            received = manager.download_received
+            total = manager.download_total
+            if total > 0:
+                percent = min(100, int(received * 100 / total))
+                text = (
+                    f"正在下载更新包… {percent}%"
+                    f"（{received / 1048576:.1f} MB / {total / 1048576:.1f} MB）"
+                )
+            else:
+                text = f"正在下载更新包… {received / 1048576:.1f} MB"
+        elif manager.install_result is not None:
+            text = manager.install_result.message
+            state = "success" if manager.install_result.success else "error"
+        elif manager.last_error:
+            text = manager.last_error
+            state = "error"
+        elif manager.checking:
+            text = "正在检查更新…"
+        elif manager.result is None:
+            text = f"当前版本 v{__version__}，尚未检查更新。"
+        elif manager.result.status == "error":
+            text = manager.result.message
+            state = "error"
+        elif manager.result.has_update:
+            if manager.is_downloaded():
+                text = f"新版本 v{manager.result.latest_version} 已下载，可以安装。"
+            else:
+                text = f"发现新版本 v{manager.result.latest_version}（当前 v{manager.result.current_version}）。"
+            state = "success"
+        else:
+            text = (
+                manager.result.message
+                or f"当前已是最新版本（v{manager.result.current_version}）。"
+            )
+        label.setText(text)
+        if manager.result is not None and manager.result.has_update:
+            label.setToolTip(manager.result.release_notes)
+        else:
+            label.setToolTip("")
+        if label.property("state") != state:
+            label.setProperty("state", state)
+            label.style().unpolish(label)
+            label.style().polish(label)
+
+        busy = manager.is_busy()
+        self.check_update_btn.setEnabled(not busy)
+        self.check_update_btn.setText("检查中…" if manager.checking else "立即检查")
+        can_update = bool(manager.result and manager.result.has_update)
+        installed = bool(manager.install_result and manager.install_result.success)
+        self.update_now_btn.setEnabled(can_update and not busy and not installed)
+        if manager.downloading:
+            self.update_now_btn.setText("下载中…")
+        elif manager.installing:
+            self.update_now_btn.setText("安装中…")
+        else:
+            self.update_now_btn.setText("更新")
+
+        for switch, value in (
+            (self.auto_check_switch, manager.auto_check),
+            (self.auto_download_switch, manager.auto_download),
+        ):
+            if switch.isChecked() != value:
+                switch.blockSignals(True)
+                switch.setChecked(value)
+                switch.blockSignals(False)
+
+        if manager.downloading:
+            self.update_progress.setVisible(True)
+            if manager.download_total > 0:
+                self.update_progress.setRange(0, 100)
+                percent = min(
+                    100,
+                    int(manager.download_received * 100 / manager.download_total),
+                )
+                self.update_progress.setValue(percent)
+            else:
+                self.update_progress.setRange(0, 0)
+        elif manager.installing:
+            self.update_progress.setVisible(True)
+            self.update_progress.setRange(0, 0)
+        else:
+            self.update_progress.setVisible(False)
+            self.update_progress.setRange(0, 100)
+            self.update_progress.setValue(0)
+
+    def _on_check_update_clicked(self) -> None:
+        self.update_manager.check(silent=False)
+
+    def _on_update_button_clicked(self) -> None:
+        manager = self.update_manager
+        result = manager.result
+        if manager.is_busy() or not result or not result.has_update:
+            return
+        latest = result.latest_version
+        if manager.is_downloaded():
+            answer = QMessageBox.question(
+                self,
+                "安装更新",
+                f"新版本 v{latest} 已下载，是否立即安装？\n\n安装完成后软件将自动重新启动。",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                manager.install_downloaded()
+            return
+        if result.asset is None:
+            QMessageBox.information(
+                self,
+                "手动下载",
+                "当前发布版本暂未提供适用于当前系统的自动安装包。\n将打开发布页面，请手动下载安装。",
+            )
+            self._open_url(result.release_url or updater.RELEASES_PAGE_URL)
+            return
+        answer = QMessageBox.question(
+            self,
+            "确认更新",
+            f"发现新版本 v{latest}（当前 v{result.current_version}）。\n\n"
+            "是否立即下载并自动安装更新？\n下载完成后软件将自动完成安装并重新启动。\n\n"
+            "下载在后台进行，不影响继续使用软件。",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            manager.start_download(auto_install=True)
+
+    def _on_open_releases(self) -> None:
+        self._open_url(updater.RELEASES_PAGE_URL)
+
+    def _on_load_more_releases(self) -> None:
+        self.update_manager.load_releases(reset=False)
+
     # ---- page: 关于 ----
     def _build_about_page(self) -> QWidget:
         from ..version import __version__
@@ -589,6 +1011,7 @@ class SettingsDialog(QDialog):
     def _open_url(self, url: str) -> None:
         QDesktopServices.openUrl(QUrl(url))
 
+
     # ------------------------------------------------------------------ navigation
     @property
     def editor(self) -> ParamsPanel:
@@ -620,10 +1043,12 @@ class SettingsDialog(QDialog):
         if row < 0:
             return
         key = self.nav_list.item(row).data(Qt.ItemDataRole.UserRole)
-        mapping = {"general": 0, "templates": 1, "storage": 2, "about": 3}
+        mapping = {"general": 0, "templates": 1, "storage": 2, "updates": 3, "about": 4}
         self.stack.setCurrentIndex(mapping.get(key, 0))
         if key == "templates":
             self._ensure_editor()
+        elif key == "updates":
+            self._ensure_updates_loaded()
 
     def _on_search_changed(self, text: str) -> None:
         query = (text or "").strip().lower()

@@ -439,6 +439,40 @@ class TestSvgLogo:
         assert pix is not None and not pix.isNull()
         assert pix.width() >= 30 and pix.height() >= 30
 
+    def test_settings_button_uses_tinted_svg_gear(self, window):
+        from wfp.ui.theme import asset_path, render_svg_pixmap
+
+        assert os.path.isfile(asset_path("settings.svg"))
+        pixmap = render_svg_pixmap("settings.svg", 20, 20, 1.0, color="#FF0000")
+        image = pixmap.toImage()
+        opaque = [
+            image.pixelColor(x, y)
+            for x in range(image.width())
+            for y in range(image.height())
+            if image.pixelColor(x, y).alpha() > 200
+        ]
+        assert opaque
+        assert all(c.red() > 200 and c.green() < 60 and c.blue() < 60 for c in opaque)
+
+        def icon_colors():
+            pm = window.settings_btn.icon().pixmap(20, 20)
+            img = pm.toImage()
+            return {
+                img.pixelColor(x, y).name()
+                for x in range(img.width())
+                for y in range(img.height())
+                if img.pixelColor(x, y).alpha() > 200
+            }
+
+        window._apply_theme_mode("light")
+        light_colors = icon_colors()
+        assert light_colors
+        window._apply_theme_mode("dark")
+        dark_colors = icon_colors()
+        assert dark_colors
+        assert light_colors != dark_colors
+        window._apply_theme_mode("light")
+
 
 class TestTemplateBar:
     def test_initial_placeholder_and_save_creates_file(self, window, tmp_path, monkeypatch):
@@ -671,10 +705,19 @@ class TestThemeSwitching:
         from PySide6.QtWidgets import QPushButton
 
         texts = [b.text() for b in window.findChildren(QPushButton)]
-        assert "设置" in texts
+        assert "设置" not in texts  # settings is now an icon-only button
         assert "使用说明" not in texts
         assert "重置布局" not in texts
         assert not hasattr(window, "theme_btn")
+
+        button = window.settings_btn
+        assert isinstance(button, QPushButton)
+        assert button.text() == ""
+        assert button.objectName() == "IconButton"
+        assert button.icon().isNull() is False
+        assert "设置" in button.toolTip()
+        assert button.accessibleName() == "设置"
+        assert button.size().width() >= 32 and button.size().height() >= 32
 
         calls = {}
 

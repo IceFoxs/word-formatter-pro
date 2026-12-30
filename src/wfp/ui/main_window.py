@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -39,12 +39,14 @@ from ..version import APP_TITLE, __version__
 from .help_text import build_help_text, warning_message
 from .params_panel import ParamsPanel
 from .template_dialog import SettingsDialog
+from .update_manager import UpdateManager
 from .theme import (
     apply_theme,
     apply_window_theme,
     asset_path,
     normalize_theme_mode,
     render_svg_pixmap,
+    tokens_for,
 )
 from .widgets import CardFrame, ElidedLabel, PlaceholderListWidget
 from .worker import FormatWorker
@@ -68,9 +70,12 @@ class MainWindow(QMainWindow):
 
         self._configure_geometry()
         self._build_ui()
+        self.update_manager = UpdateManager(self, log_callback=self.append_log)
+        self.update_manager.install_finished.connect(self._on_update_install_finished)
         self._refresh_output_dir_label()
         self.panel.apply_config(config)
         self._log_config_and_fonts(config, source)
+        self.update_manager.start_auto_check()
 
     # ------------------------------------------------------------------ environment
     @staticmethod
@@ -154,11 +159,16 @@ class MainWindow(QMainWindow):
         layout.addWidget(hint)
         layout.addSpacing(8)
 
-        self.settings_btn = QPushButton("设置", bar)
-        self.settings_btn.setObjectName("LinkButton")
+        self.settings_btn = QPushButton(bar)
+        self.settings_btn.setObjectName("IconButton")
+        self.settings_btn.setFixedSize(36, 36)
+        self.settings_btn.setIconSize(QSize(20, 20))
         self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_btn.setToolTip("主题、配置模板与常用操作")
+        self.settings_btn.setToolTip("设置（主题、配置模板与常用操作）")
+        self.settings_btn.setAccessibleName("设置")
+        self.settings_btn.setAccessibleDescription("打开设置：主题、配置模板与常用操作")
         self.settings_btn.clicked.connect(self._open_settings)
+        self._refresh_settings_icon()
         layout.addWidget(self.settings_btn)
         return bar
 
@@ -427,6 +437,24 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         return normalize_theme_mode(app.property("wfpTheme") if app is not None else "light")
 
+    def _refresh_settings_icon(self, mode: Optional[str] = None) -> None:
+        """Render the gear icon for the given theme, keeping it crisp on HiDPI."""
+        button = getattr(self, "settings_btn", None)
+        if button is None:
+            return
+        target = normalize_theme_mode(mode or self._current_theme_mode())
+        tokens = tokens_for(target)
+        ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
+        icon = QIcon()
+        normal = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["text_label"])
+        hover = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["primary"])
+        disabled = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["text_disabled"])
+        icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Active, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Selected, QIcon.State.Off)
+        icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
+        button.setIcon(icon)
+
     def _apply_theme_mode(self, mode: str) -> None:
         app = QApplication.instance()
         current = self._current_theme_mode()
@@ -435,6 +463,7 @@ class MainWindow(QMainWindow):
             apply_theme(app, target)
         config_store.save_theme_mode(target)
         self.panel.refresh_theme()
+        self._refresh_settings_icon(target)
         self.log_view.viewport().update()
         self.file_list.viewport().update()
         self.update()
@@ -454,10 +483,23 @@ class MainWindow(QMainWindow):
             on_output_dir_change=self._on_output_dir_setting_changed,
             installed_fonts=self.installed_fonts,
             on_help=self._on_help,
+            update_manager=self.update_manager,
             parent=self,
         )
         dialog.exec()
         self.panel.refresh_templates()
+
+    # ------------------------------------------------------------------ updates
+    def _on_update_install_finished(self, result) -> None:
+        if result.success:
+            QTimer.singleShot(900, self._quit_for_update)
+        else:
+            self.append_log(f"更新失败：{result.message}")
+
+    def _quit_for_update(self) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _reload_config_from_disk(self) -> None:
         config, source = load_initial_config()

@@ -15,6 +15,7 @@ dependencies = [
     "lxml>=5.0",
     "PySide6>=6.8",
     "platformdirs>=4.0",
+    "certifi>=2024.0",
 ]
 
 [project.optional-dependencies]

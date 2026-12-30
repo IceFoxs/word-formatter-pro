@@ -102,6 +102,32 @@ def save_theme_mode(mode: str) -> Path:
     return save_ui_preferences(prefs)
 
 
+def load_auto_check_updates(default: bool = True) -> bool:
+    value = load_ui_preferences().get("auto_check_updates", default)
+    if isinstance(value, bool):
+        return value
+    return bool(default)
+
+
+def save_auto_check_updates(enabled: bool) -> Path:
+    prefs = load_ui_preferences()
+    prefs["auto_check_updates"] = bool(enabled)
+    return save_ui_preferences(prefs)
+
+
+def load_auto_download_updates(default: bool = False) -> bool:
+    value = load_ui_preferences().get("auto_download_updates", default)
+    if isinstance(value, bool):
+        return value
+    return bool(default)
+
+
+def save_auto_download_updates(enabled: bool) -> Path:
+    prefs = load_ui_preferences()
+    prefs["auto_download_updates"] = bool(enabled)
+    return save_ui_preferences(prefs)
+
+
 def load_template_dir_setting() -> Optional[str]:
     value = load_ui_preferences().get("template_dir")
     if isinstance(value, str) and value.strip():

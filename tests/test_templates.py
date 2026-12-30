@@ -303,14 +303,11 @@ class TestSettingsLayout:
         )
         dialog.show()
         labels = [dialog.nav_list.item(i).text() for i in range(dialog.nav_list.count())]
-        assert labels == ["常规", "配置模板", "模板与迁移", "关于"]
+        assert labels == ["常规", "配置模板", "模板与迁移", "更新管理", "关于"]
         assert dialog.stack.currentIndex() == 0
-        dialog.nav_list.setCurrentRow(1)
-        assert dialog.stack.currentIndex() == 1
-        dialog.nav_list.setCurrentRow(2)
-        assert dialog.stack.currentIndex() == 2
-        dialog.nav_list.setCurrentRow(3)
-        assert dialog.stack.currentIndex() == 3
+        for index in (1, 2, 3, 4):
+            dialog.nav_list.setCurrentRow(index)
+            assert dialog.stack.currentIndex() == index
         assert dialog.nav_list.width() > 150
         dialog.close()
 
@@ -427,7 +424,7 @@ class TestAboutPage:
             if not dialog.nav_list.item(i).isHidden()
         ]
         assert visible == ["关于"]
-        assert dialog.stack.currentIndex() == 3
+        assert dialog.stack.currentIndex() == 4
 
         assert dialog.about_version_chip.text() == f"v{version.__version__}"
         assert dialog.about_info_labels["版本"].text() == f"v{version.__version__}"
@@ -447,7 +444,7 @@ class TestAboutPage:
             apply_callback=lambda name: None,
         )
         dialog.show()
-        dialog.nav_list.setCurrentRow(3)
+        dialog.nav_list.setCurrentRow(4)
         dialog.copy_info_btn.click()
         clipboard_text = QApplication.clipboard().text()
         assert clipboard_text == version.about_info_text()
@@ -455,4 +452,401 @@ class TestAboutPage:
         for caption in ("版本", "运行平台", "构建", "运行时"):
             assert f"{caption}：" in clipboard_text
         assert dialog.copy_info_btn.text() == "已复制"
+        dialog.close()
+
+
+class TestUpdateManagementUI:
+    @pytest.fixture(autouse=True)
+    def _isolated_ui_prefs(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(config_store, "ui_prefs_path", lambda: tmp_path / "ui.json")
+        monkeypatch.setattr(config_store, "app_home_dir", lambda: tmp_path)
+
+    def _make_dialog(self, manager=None):
+        return SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+            update_manager=manager,
+        )
+
+    @staticmethod
+    def _empty_releases(*args, **kwargs):
+        return ()
+
+    def _open_updates_page(self, dialog):
+        dialog.show()
+        dialog.nav_list.setCurrentRow(3)
+        assert dialog.stack.currentIndex() == 3
+
+    def test_page_layout_switches_and_nav_search(self, qapp, tpl_dir, monkeypatch):
+        from wfp.platform import updater
+        from wfp.ui.widgets import ToggleSwitch
+
+        monkeypatch.setattr(updater, "fetch_releases", self._empty_releases)
+        dialog = self._make_dialog()
+        self._open_updates_page(dialog)
+
+        titles = dialog.updates_page.findChildren(QLabel, "SettingsPageTitle")
+        assert [t.text() for t in titles] == ["更新管理"]
+        chips = dialog.updates_page.findChildren(QLabel, "SettingValueChip")
+        assert [c.text() for c in chips] == ["GitHub Releases"]
+        texts = [label.text() for label in dialog.updates_page.findChildren(QLabel)]
+        assert "自动检查" in texts
+        assert "自动下载更新" in texts
+        assert "检查更新" in texts
+        assert "更新日志" in texts
+        assert "启动 5 秒后及每小时检查一次更新；更新服务器能看到你的 IP 地址。" in texts
+
+        assert isinstance(dialog.auto_check_switch, ToggleSwitch)
+        assert isinstance(dialog.auto_download_switch, ToggleSwitch)
+        assert dialog.auto_check_switch.isChecked() is True
+        assert dialog.auto_download_switch.isChecked() is False
+        assert dialog.update_now_btn.isEnabled() is False
+        assert dialog.check_update_btn.isEnabled() is True
+        assert dialog.update_progress.isHidden()
+
+        dialog.auto_check_switch.click()
+        assert dialog.auto_check_switch.isChecked() is False
+        assert config_store.load_auto_check_updates() is False
+        dialog.auto_download_switch.click()
+        assert dialog.auto_download_switch.isChecked() is True
+        assert config_store.load_auto_download_updates() is True
+        prefs = json.loads(config_store.ui_prefs_path().read_text(encoding="utf-8"))
+        assert prefs["auto_check_updates"] is False
+        assert prefs["auto_download_updates"] is True
+
+        opened = []
+        dialog._open_url = opened.append
+        dialog.open_releases_btn.click()
+        assert opened == [updater.RELEASES_PAGE_URL]
+
+        dialog.search_edit.setText("更新")
+        visible = [
+            dialog.nav_list.item(i).text()
+            for i in range(dialog.nav_list.count())
+            if not dialog.nav_list.item(i).isHidden()
+        ]
+        assert "更新管理" in visible
+        assert "关于" not in visible
+        dialog.close()
+
+    def test_check_then_confirm_downloads_and_installs(self, qapp, tpl_dir, monkeypatch, tmp_path):
+        import time
+
+        from wfp.platform import updater
+        from wfp.platform.updater import ReleaseAsset, UpdateCheckResult, UpdateInstallResult
+
+        monkeypatch.setattr(updater, "fetch_releases", self._empty_releases)
+        asset = ReleaseAsset(
+            name="WordFormatterPro-Setup-9.9.9-win64.exe",
+            download_url="https://example.test/Setup-9.9.9.exe",
+            size=2048,
+        )
+        result = UpdateCheckResult(
+            status="update_available",
+            current_version="9.0.0",
+            latest_version="9.9.9",
+            release_url="https://example.test/releases/v9.9.9",
+            release_notes="新增功能\n修复问题",
+            message="发现新版本 v9.9.9（当前 v9.0.0）。",
+            assets=(asset,),
+            asset=asset,
+        )
+        monkeypatch.setattr(updater, "check_for_update", lambda *a, **k: result)
+        download_calls = []
+        install_calls = []
+        downloaded_file = tmp_path / asset.name
+
+        def fake_download(asset_arg, progress=None, **kwargs):
+            download_calls.append(asset_arg)
+            if progress:
+                progress(512, 2048)
+                progress(2048, 2048)
+            downloaded_file.write_bytes(b"x" * 2048)
+            return downloaded_file
+
+        def fake_install(path, **kwargs):
+            install_calls.append(path)
+            return UpdateInstallResult(True, "更新已完成，软件正在重新启动…")
+
+        monkeypatch.setattr(updater, "download_update", fake_download)
+        monkeypatch.setattr(updater, "install_update", fake_install)
+        questions = []
+
+        def answer_yes(*args, **kwargs):
+            questions.append(args)
+            return QMessageBox.StandardButton.Yes
+
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(answer_yes))
+
+        dialog = self._make_dialog()
+        self._open_updates_page(dialog)
+        dialog.check_update_btn.click()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if "发现新版本 v9.9.9" in dialog.update_status_label.text():
+                break
+            time.sleep(0.01)
+        assert "发现新版本 v9.9.9（当前 v9.0.0）" in dialog.update_status_label.text()
+        assert dialog.update_status_label.property("state") == "success"
+        assert dialog.update_now_btn.isEnabled() is True
+        assert dialog.update_now_btn.text() == "更新"
+        assert dialog.check_update_btn.isEnabled() is True
+
+        dialog.update_now_btn.click()
+        assert questions, "确认更新对话框应弹出"
+        assert questions[0][1] == "确认更新"
+        assert "是否立即下载并自动安装更新？" in questions[0][2]
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if "更新已完成" in dialog.update_status_label.text():
+                break
+            time.sleep(0.01)
+        assert download_calls == [asset]
+        assert install_calls == [downloaded_file]
+        assert "更新已完成" in dialog.update_status_label.text()
+        assert dialog.update_status_label.property("state") == "success"
+        assert dialog.update_progress.isHidden()
+        assert dialog.update_now_btn.isEnabled() is False
+        dialog.close()
+
+    def test_cancel_confirmation_does_not_download(self, qapp, tpl_dir, monkeypatch):
+        import time
+
+        from wfp.platform import updater
+        from wfp.platform.updater import ReleaseAsset, UpdateCheckResult
+
+        monkeypatch.setattr(updater, "fetch_releases", self._empty_releases)
+        asset = ReleaseAsset("pkg.dmg", "https://example.test/pkg.dmg", 10)
+        result = UpdateCheckResult(
+            status="update_available",
+            current_version="9.0.0",
+            latest_version="9.9.9",
+            message="发现新版本 v9.9.9（当前 v9.0.0）。",
+            assets=(asset,),
+            asset=asset,
+        )
+        monkeypatch.setattr(updater, "check_for_update", lambda *a, **k: result)
+        download_calls = []
+        monkeypatch.setattr(
+            updater,
+            "download_update",
+            lambda *a, **k: download_calls.append(a) or None,
+        )
+        monkeypatch.setattr(
+            QMessageBox,
+            "question",
+            staticmethod(lambda *a, **k: QMessageBox.StandardButton.No),
+        )
+        dialog = self._make_dialog()
+        self._open_updates_page(dialog)
+        dialog.check_update_btn.click()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if dialog.update_now_btn.isEnabled():
+                break
+            time.sleep(0.01)
+        dialog.update_now_btn.click()
+        QApplication.processEvents()
+        time.sleep(0.05)
+        QApplication.processEvents()
+        assert download_calls == []
+        dialog.close()
+
+    def test_auto_download_in_background_then_install(self, qapp, tpl_dir, monkeypatch, tmp_path):
+        import time
+
+        from wfp.platform import updater
+        from wfp.platform.updater import ReleaseAsset, UpdateCheckResult, UpdateInstallResult
+
+        monkeypatch.setattr(updater, "fetch_releases", self._empty_releases)
+        asset = ReleaseAsset("pkg.dmg", "https://example.test/pkg.dmg", 10)
+        result = UpdateCheckResult(
+            status="update_available",
+            current_version="9.0.0",
+            latest_version="9.9.9",
+            message="发现新版本 v9.9.9（当前 v9.0.0）。",
+            assets=(asset,),
+            asset=asset,
+        )
+        monkeypatch.setattr(updater, "check_for_update", lambda *a, **k: result)
+        downloaded = tmp_path / "pkg.dmg"
+        download_calls = []
+        install_calls = []
+
+        def fake_download(asset_arg, progress=None, **kwargs):
+            download_calls.append(asset_arg)
+            downloaded.write_bytes(b"payload")
+            if progress:
+                progress(10, 10)
+            return downloaded
+
+        def fake_install(path, **kwargs):
+            install_calls.append(path)
+            return UpdateInstallResult(True, "更新已完成，软件正在重新启动…")
+
+        monkeypatch.setattr(updater, "download_update", fake_download)
+        monkeypatch.setattr(updater, "install_update", fake_install)
+        questions = []
+
+        def answer_yes(*args, **kwargs):
+            questions.append(args)
+            return QMessageBox.StandardButton.Yes
+
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(answer_yes))
+
+        dialog = self._make_dialog()
+        self._open_updates_page(dialog)
+        dialog.auto_download_switch.click()
+        assert dialog.auto_download_switch.isChecked() is True
+        dialog.check_update_btn.click()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if "已下载，可以安装" in dialog.update_status_label.text():
+                break
+            time.sleep(0.01)
+        assert "新版本 v9.9.9 已下载，可以安装。" in dialog.update_status_label.text()
+        assert download_calls == [asset]
+        assert install_calls == []
+
+        dialog.update_now_btn.click()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if "更新已完成" in dialog.update_status_label.text():
+                break
+            time.sleep(0.01)
+        assert questions and questions[0][1] == "安装更新"
+        assert "已下载" in questions[0][2]
+        assert install_calls == [downloaded]
+        dialog.close()
+
+    def test_download_failure_shows_error_and_allows_retry(self, qapp, tpl_dir, monkeypatch):
+        import time
+
+        from wfp.platform import updater
+        from wfp.platform.updater import ReleaseAsset, UpdateCheckResult, UpdateDownloadError
+
+        monkeypatch.setattr(updater, "fetch_releases", self._empty_releases)
+        asset = ReleaseAsset("pkg.dmg", "https://example.test/pkg.dmg", 10)
+        result = UpdateCheckResult(
+            status="update_available",
+            current_version="9.0.0",
+            latest_version="9.9.9",
+            message="发现新版本 v9.9.9（当前 v9.0.0）。",
+            assets=(asset,),
+            asset=asset,
+        )
+        monkeypatch.setattr(updater, "check_for_update", lambda *a, **k: result)
+
+        def fail_download(*args, **kwargs):
+            raise UpdateDownloadError("下载失败（HTTP 500）。")
+
+        monkeypatch.setattr(updater, "download_update", fail_download)
+        monkeypatch.setattr(
+            QMessageBox,
+            "question",
+            staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes),
+        )
+        dialog = self._make_dialog()
+        self._open_updates_page(dialog)
+        dialog.check_update_btn.click()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if dialog.update_now_btn.isEnabled():
+                break
+            time.sleep(0.01)
+        dialog.update_now_btn.click()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if "下载失败" in dialog.update_status_label.text():
+                break
+            time.sleep(0.01)
+        assert "下载失败（HTTP 500）。" in dialog.update_status_label.text()
+        assert dialog.update_status_label.property("state") == "error"
+        assert dialog.update_now_btn.isEnabled() is True
+        assert dialog.check_update_btn.isEnabled() is True
+        assert dialog.update_progress.isHidden()
+        dialog.close()
+
+    def test_release_log_rows_expand_and_load_more(self, qapp, tpl_dir, monkeypatch):
+        import time
+
+        from wfp.platform import updater
+        from wfp.platform.updater import ReleaseInfo
+
+        page_requests = []
+
+        def fake_fetch_releases(page=1, per_page=8, timeout=6.0):
+            page_requests.append(page)
+            if page == 1:
+                return tuple(
+                    ReleaseInfo(
+                        tag=f"v9.{index}.0",
+                        version=f"9.{index}.0",
+                        name=f"v9.{index}.0",
+                        url=f"https://example.test/releases/v9.{index}.0",
+                        notes=f"第 {index} 个版本更新说明",
+                        published_at="2026-12-30T15:33:25Z",
+                    )
+                    for index in range(8, 0, -1)
+                )
+            return (
+                ReleaseInfo(
+                    tag="v1.0.0",
+                    version="1.0.0",
+                    name="v1.0.0",
+                    url="https://example.test/releases/v1.0.0",
+                    notes="首个版本",
+                    published_at="2026-12-01T00:00:00Z",
+                ),
+            )
+
+        monkeypatch.setattr(updater, "fetch_releases", fake_fetch_releases)
+        dialog = self._make_dialog()
+        self._open_updates_page(dialog)
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if dialog._release_rows:
+                break
+            time.sleep(0.01)
+        assert page_requests == [1]
+        assert len(dialog._release_rows) == 8
+        first = dialog._release_rows[0]
+        assert first.version_chip.text() == "v9.8.0"
+        assert first.new_badge is not None and first.new_badge.text() == "NEW"
+        second = dialog._release_rows[1]
+        assert second.version_chip.text() == "v9.7.0"
+        assert second.new_badge is None
+        dates = [
+            label.text()
+            for label in first.findChildren(QLabel, "ReleaseDate")
+        ]
+        assert dates == ["发布于 2026年12月30日"]
+        assert first.details.isHidden() is True
+        first.toggle_btn.click()
+        assert first.details.isHidden() is False
+        assert first.details.text() == "第 8 个版本更新说明"
+        assert first.toggle_btn.text() == "⌃"
+        first.toggle_btn.click()
+        assert first.details.isHidden() is True
+
+        assert dialog.load_more_releases_btn.isHidden() is False
+        dialog.load_more_releases_btn.click()
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if len(dialog._release_rows) == 9:
+                break
+            time.sleep(0.01)
+        assert page_requests == [1, 2]
+        assert len(dialog._release_rows) == 9
+        assert dialog._release_rows[-1].version_chip.text() == "v1.0.0"
+        assert dialog.load_more_releases_btn.isHidden() is True
         dialog.close()

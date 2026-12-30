@@ -44,3 +44,11 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; 静默安装（应用内自动更新）完成后自动重启软件
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: IsSilentInstall
+
+[Code]
+function IsSilentInstall(): Boolean;
+begin
+  Result := WizardSilent;
+end;

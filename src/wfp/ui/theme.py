@@ -40,6 +40,7 @@ LIGHT_TOKENS: Dict[str, str] = {
     "link_hover_text": "#1D4ED8",
     "link_hover_bg": "#EEF4FF",
     "link_pressed_bg": "#E0EAFF",
+    "danger": "#DC2626",
     "primary": "#2563EB",
     "primary_hover": "#1D4ED8",
     "primary_pressed": "#1E40AF",
@@ -128,6 +129,7 @@ DARK_TOKENS: Dict[str, str] = {
     "link_hover_text": "#8FB4FF",
     "link_hover_bg": "#223A66",
     "link_pressed_bg": "#1D3157",
+    "danger": "#F87171",
     "primary": "#4F8EF7",
     "primary_hover": "#6BA1FA",
     "primary_pressed": "#3B82F6",
@@ -237,6 +239,18 @@ QPushButton#LinkButton:hover {
     color: @link_hover_text;
 }
 QPushButton#LinkButton:pressed {
+    background: @link_pressed_bg;
+}
+QPushButton#IconButton {
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 0px;
+}
+QPushButton#IconButton:hover {
+    background: @link_hover_bg;
+}
+QPushButton#IconButton:pressed {
     background: @link_pressed_bg;
 }
 
@@ -767,6 +781,83 @@ QLabel#SettingPathValue {
     color: @text;
     font-size: 12px;
 }
+QLabel#UpdateStatusLabel {
+    color: @text_muted;
+    font-size: 12px;
+    background: transparent;
+}
+QLabel#UpdateStatusLabel[state="success"] {
+    color: @primary;
+    font-weight: 600;
+}
+QLabel#UpdateStatusLabel[state="error"] {
+    color: @danger;
+}
+QLabel#SettingsPageTitle {
+    color: @text_strong;
+    font-size: 20px;
+    font-weight: 700;
+    padding: 4px 2px 8px 2px;
+    background: transparent;
+}
+QLabel#SettingValueChip {
+    background: @surface_muted;
+    color: @text_body;
+    border: 1px solid @border;
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}
+QProgressBar#UpdateProgress {
+    background: @progress_track;
+    border: none;
+    border-radius: 4px;
+}
+QProgressBar#UpdateProgress::chunk {
+    background: @primary;
+    border-radius: 4px;
+}
+QWidget#ReleaseRow, QWidget#ReleaseHeader, QLabel#ReleaseDate, QLabel#ReleaseNotes {
+    background: transparent;
+}
+QLabel#ReleaseVersionChip {
+    background: @surface_muted;
+    color: @text_body;
+    border-radius: 6px;
+    padding: 4px 9px;
+    font-size: 12px;
+    font-weight: 700;
+}
+QLabel#ReleaseNewBadge {
+    background: @primary_soft_bg;
+    color: @primary;
+    border-radius: 6px;
+    padding: 3px 7px;
+    font-size: 10px;
+    font-weight: 700;
+}
+QLabel#ReleaseDate {
+    color: @text_muted;
+    font-size: 12px;
+}
+QPushButton#ReleaseToggleButton {
+    background: transparent;
+    border: none;
+    color: @text_muted;
+    font-size: 16px;
+    padding: 0px;
+    border-radius: 6px;
+}
+QPushButton#ReleaseToggleButton:hover {
+    background: @nav_hover_bg;
+    color: @primary;
+}
+QLabel#ReleaseNotes {
+    color: @text_body;
+    font-size: 12.5px;
+    padding: 0px 16px 12px 16px;
+}
 
 /* ---------------- about page ---------------- */
 QWidget#AboutHeader, QLabel#AboutLogo, QLabel#AboutTitle, QLabel#AboutSubtitle {
@@ -912,6 +1003,7 @@ _QSS_TOKEN_MAP: Dict[str, str] = {
     "link_hover_text": "palette(link)",
     "link_hover_bg": "rgba(59, 130, 246, 0.10)",
     "link_pressed_bg": "rgba(59, 130, 246, 0.18)",
+    "danger": "#DC2626",
     "primary": "palette(highlight)",
     "primary_hover": "palette(link)",
     "primary_pressed": "palette(link-visited)",
@@ -1288,8 +1380,18 @@ def asset_path(name: str) -> str:
     return (ASSETS_DIR / name).as_posix()
 
 
-def render_svg_pixmap(name: str, width: int, height: int, dpr: float = 1.0) -> QPixmap:
-    """Render a bundled SVG asset to a crisp pixmap at the given device pixel ratio."""
+def render_svg_pixmap(
+    name: str,
+    width: int,
+    height: int,
+    dpr: float = 1.0,
+    color: Optional[str] = None,
+) -> QPixmap:
+    """Render a bundled SVG asset to a crisp pixmap at the given device pixel ratio.
+
+    When ``color`` is provided the rendered alpha mask is tinted with that color,
+    so a single monochrome SVG can follow light/dark theme token colors.
+    """
     renderer = QSvgRenderer(asset_path(name))
     ratio = max(1.0, float(dpr or 1.0))
     pixmap = QPixmap(max(1, int(round(width * ratio))), max(1, int(round(height * ratio))))
@@ -1298,6 +1400,9 @@ def render_svg_pixmap(name: str, width: int, height: int, dpr: float = 1.0) -> Q
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     renderer.render(painter, QRectF(0, 0, pixmap.width(), pixmap.height()))
+    if color:
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        painter.fillRect(pixmap.rect(), QColor(color))
     painter.end()
     pixmap.setDevicePixelRatio(ratio)
     return pixmap

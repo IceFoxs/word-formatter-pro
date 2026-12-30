@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPainter, QTextOption
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette, QTextOption
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QComboBox,
     QFrame,
@@ -266,3 +267,43 @@ class CollapsibleSection(QWidget):
         self.caret.setText("▾" if self._expanded else "▸")
         self.header.setToolTip("点击折叠此分区" if self._expanded else "点击展开此分区")
         self.header.setAccessibleName(f"{self._title} - {'已展开' if self._expanded else '已折叠'}")
+
+
+class ToggleSwitch(QAbstractButton):
+    """iOS-style animated-free toggle switch following the active QPalette."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setCheckable(True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFixedSize(46, 26)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+
+    def paintEvent(self, event):  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        palette = self.palette()
+        enabled = self.isEnabled()
+        rect = QRectF(0.5, 0.5, self.width() - 1.0, self.height() - 1.0)
+        radius = rect.height() / 2.0
+        if self.isChecked():
+            track = palette.color(QPalette.ColorRole.Highlight)
+            if not enabled:
+                track.setAlpha(120)
+        else:
+            track = palette.color(QPalette.ColorRole.Mid)
+            if not enabled:
+                track.setAlpha(110)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(track)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        knob_size = self.height() - 6.0
+        knob_x = (self.width() - knob_size - 3.0) if self.isChecked() else 3.0
+        knob = QRectF(knob_x, 3.0, knob_size, knob_size)
+        knob_color = QColor("#FFFFFF")
+        if not enabled:
+            knob_color.setAlpha(210)
+        painter.setBrush(knob_color)
+        painter.drawEllipse(knob)
+        painter.end()
