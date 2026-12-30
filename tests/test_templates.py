@@ -1,0 +1,404 @@
+"""Storage + settings dialog tests for formatting templates (synthetic data only)."""
+
+from __future__ import annotations
+
+import json
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+
+from wfp.config import DEFAULT_CONFIG
+from wfp.platform import config_store, templates as template_store
+from wfp.ui.app import create_app
+from wfp.ui.template_dialog import SettingsDialog
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    app = QApplication.instance()
+    if app is None:
+        app = create_app([])
+    return app
+
+
+@pytest.fixture
+def tpl_dir(tmp_path, monkeypatch):
+    directory = tmp_path / "hs-words" / "template"
+    monkeypatch.setattr(template_store, "template_dir", lambda: directory)
+    return directory
+
+
+class TestConfigLocations:
+    def test_default_paths_under_user_home(self):
+        home = config_store.app_home_dir()
+        assert home == config_store.user_home_dir() / "hs-words"
+        assert config_store.user_config_dir() == home
+        assert config_store.user_config_path() == home / "config.json"
+        assert template_store.template_dir() == home / "template"
+        assert config_store.default_output_dir() == config_store.user_downloads_dir()
+        assert config_store.ui_prefs_path() == home / "ui.json"
+
+    def test_downloads_dir_detection(self, monkeypatch, tmp_path):
+        import sys
+
+        if sys.platform == "darwin":
+            assert config_store.user_downloads_dir() == config_store.user_home_dir() / "Downloads"
+        xdg_config = tmp_path / "xdg"
+        xdg_config.mkdir()
+        (xdg_config / "user-dirs.dirs").write_text(
+            'XDG_DOWNLOAD_DIR="$HOME/MyDownloads"\n', encoding="utf-8"
+        )
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg_config))
+        monkeypatch.delenv("XDG_DOWNLOAD_DIR", raising=False)
+        home = tmp_path / "home"
+        assert config_store._xdg_downloads_dir(home) == home / "MyDownloads"
+
+    def test_home_resolution_macos_and_windows(self):
+        from pathlib import Path
+
+        assert config_store._home_from_env({"HOME": "/Users/demo"}, False) == Path("/Users/demo")
+        assert config_store._home_from_env({}, False) is None
+        assert config_store._home_from_env({"USERPROFILE": r"C:\Users\demo"}, True) == Path(r"C:\Users\demo")
+        assert config_store._home_from_env({"HOMEDRIVE": "D:", "HOMEPATH": r"\Users\demo"}, True) == Path(r"D:\Users\demo")
+        assert config_store._home_from_env({"HOME": "/c/Users/demo"}, True) == Path("/c/Users/demo")
+        assert config_store._home_from_env({}, True) is None
+
+    def test_app_home_follows_home_env(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(config_store, "_home_from_env", lambda environ, is_windows: tmp_path)
+        assert config_store.app_home_dir() == tmp_path / "hs-words"
+        assert config_store.user_config_path() == tmp_path / "hs-words" / "config.json"
+
+    def test_settings_dialog_misc_callbacks(self, qapp, tpl_dir):
+        events = []
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+            log_callback=lambda message: None,
+            on_theme_change=lambda mode: events.append(("theme", mode)),
+            current_theme_provider=lambda: "dark",
+            on_show_help=lambda parent: events.append(("help", parent)),
+            on_reset_layout=lambda: events.append(("reset", None)),
+        )
+        dialog.show()
+        assert dialog.theme_combo.currentData() == "dark"
+        assert dialog.help_btn.isEnabled() and dialog.reset_layout_btn.isEnabled()
+        dialog.help_btn.click()
+        dialog.reset_layout_btn.click()
+        events.append(("theme-init", dialog.theme_combo.currentData()))
+        assert ("help", dialog) in events
+        assert ("reset", None) in events
+        # 主题切换回调需在构造后触发
+        dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("light"))
+        assert ("theme", "light") in events
+        dialog.close()
+
+
+class TestTemplateStorage:
+    def test_save_list_load_overwrite_delete(self, tpl_dir):
+        assert template_store.list_templates() == []
+        path = template_store.save_template("我的模板", {**DEFAULT_CONFIG, "margin_top": 2.1})
+        assert path == tpl_dir / "我的模板.json"
+        assert path.is_file()
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        assert raw["margin_top"] == pytest.approx(2.1)
+        assert list(raw.keys()) == list(DEFAULT_CONFIG.keys())
+
+        entries = template_store.list_templates()
+        assert [e["name"] for e in entries] == ["我的模板"]
+        assert template_store.load_template("我的模板")["margin_top"] == pytest.approx(2.1)
+        assert template_store.template_exists("我的模板") is True
+
+        template_store.save_template("我的模板", {**DEFAULT_CONFIG, "margin_top": 3.0})
+        assert template_store.load_template("我的模板")["margin_top"] == pytest.approx(3.0)
+
+        template_store.save_template("另一模板", dict(DEFAULT_CONFIG))
+        names = [e["name"] for e in template_store.list_templates()]
+        assert set(names) == {"我的模板", "另一模板"}
+
+        assert template_store.delete_template("我的模板") is True
+        assert template_store.load_template("我的模板") is None
+        assert template_store.delete_template("我的模板") is False
+
+    def test_rename_and_conflict(self, tpl_dir):
+        template_store.save_template("旧名", {**DEFAULT_CONFIG, "margin_left": 1.4})
+        template_store.save_template("占用名", dict(DEFAULT_CONFIG))
+        assert template_store.rename_template("旧名", "新名") is True
+        assert template_store.load_template("旧名") is None
+        assert template_store.load_template("新名")["margin_left"] == pytest.approx(1.4)
+        with pytest.raises(FileExistsError):
+            template_store.rename_template("新名", "占用名")
+        assert template_store.rename_template("不存在", "随便") is False
+
+    @pytest.mark.parametrize(
+        "bad_name",
+        ["", "   ", "x" * 41, "a/b", "a\\b", "a:b", "a*b", "a?b", 'a"b', "a<b", "a|b", "CON", "com1", "结尾点."],
+    )
+    def test_invalid_names_rejected(self, tpl_dir, bad_name):
+        ok, message = template_store.validate_template_name(bad_name)
+        assert not ok and message
+        with pytest.raises(ValueError):
+            template_store.save_template(bad_name, dict(DEFAULT_CONFIG))
+
+    def test_corrupt_and_non_object_files_ignored(self, tpl_dir):
+        tpl_dir.mkdir(parents=True, exist_ok=True)
+        (tpl_dir / "坏文件.json").write_text("{oops", encoding="utf-8")
+        (tpl_dir / "数组.json").write_text("[1, 2, 3]", encoding="utf-8")
+        (tpl_dir / "说明.txt").write_text("not a template", encoding="utf-8")
+        template_store.save_template("正常模板", dict(DEFAULT_CONFIG))
+        names = [e["name"] for e in template_store.list_templates()]
+        assert names == ["正常模板"]
+        assert template_store.load_template("坏文件") is None
+
+    def test_legacy_keys_normalized_when_loading(self, tpl_dir):
+        tpl_dir.mkdir(parents=True, exist_ok=True)
+        (tpl_dir / "旧版.json").write_text(
+            json.dumps({"use_times_new_roman": True, "remove_blank_lines": False}),
+            encoding="utf-8",
+        )
+        cfg = template_store.load_template("旧版")
+        assert cfg["use_custom_english_font"] is True
+        assert cfg["blank_line_mode"] == "保留单个空行，多个空行保留至1个空行"
+        assert set(cfg.keys()) == set(DEFAULT_CONFIG.keys())
+
+    def test_unique_template_name(self, tpl_dir):
+        assert template_store.unique_template_name("我的模板") == "我的模板"
+        template_store.save_template("我的模板", dict(DEFAULT_CONFIG))
+        assert template_store.unique_template_name("我的模板") == "我的模板 2"
+
+
+class TestSettingsDialog:
+    def _make(self, current, applied, **kwargs):
+        return SettingsDialog(
+            current_config_provider=lambda: dict(current),
+            apply_callback=lambda name: applied.append(name),
+            log_callback=lambda message: None,
+            **kwargs,
+        )
+
+    def test_empty_state_and_full_editor(self, qapp, tpl_dir):
+        current = {**DEFAULT_CONFIG, "margin_top": 2.85}
+        dialog = self._make(current, [])
+        dialog.show()
+        assert dialog.template_list.count() == 0
+        assert dialog.save_btn.isEnabled() is False
+        assert dialog.apply_btn.isEnabled() is False
+        assert dialog.rename_btn.isEnabled() is False
+        assert dialog.delete_btn.isEnabled() is False
+        assert dialog.save_as_btn.isEnabled() is True
+        # 编辑器包含主界面全部参数与 6 个可折叠分区
+        assert len(dialog.editor.collect_config()) == 48
+        assert dialog.editor.collect_config()["margin_top"] == pytest.approx(2.85)
+        assert [sec._title for sec in dialog.editor.sections] == [
+            "页面设置", "标题样式", "正文与层级", "表格内容（实验功能）", "其他元素", "通用开关",
+        ]
+        dialog.close()
+
+    def test_select_template_loads_editor_and_save_updates_file(self, qapp, tpl_dir, monkeypatch):
+        template_store.save_template("方案甲", {**DEFAULT_CONFIG, "margin_top": 2.0})
+        template_store.save_template("方案乙", {**DEFAULT_CONFIG, "margin_top": 3.0})
+        infos = []
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
+        dialog = self._make(DEFAULT_CONFIG, [])
+        dialog.show()
+        assert dialog.template_list.count() == 2
+        for row in range(dialog.template_list.count()):
+            if dialog.template_list.item(row).data(Qt.ItemDataRole.UserRole) == "方案甲":
+                dialog.template_list.setCurrentRow(row)
+                break
+        selected = dialog._selected_name()
+        assert selected == "方案甲"
+        assert dialog.editor_title.text() == f"编辑模板：{selected}"
+        assert dialog.editor.collect_config()["margin_top"] == pytest.approx(2.0)
+        assert dialog.save_btn.isEnabled() and dialog.apply_btn.isEnabled()
+
+        # 在设置中修改模板的全部配置并保存
+        dialog.editor.entries["margin_top"].setText("1.65")
+        dialog.editor.checks["enable_table_formatting"].setChecked(True)
+        dialog.editor.entries["title_font"].setEditText("华文中宋")
+        dialog.save_btn.click()
+        saved = template_store.load_template(selected)
+        assert saved["margin_top"] == pytest.approx(1.65)
+        assert saved["enable_table_formatting"] is True
+        assert saved["title_font"] == "华文中宋"
+        assert infos and "已更新配置模板" in infos[-1][2]
+        # 其他模板不受影响
+        other = "方案乙" if selected == "方案甲" else "方案甲"
+        assert template_store.load_template(other)["margin_top"] == pytest.approx(3.0)
+
+    def test_save_as_new_rename_delete_apply(self, qapp, tpl_dir, monkeypatch):
+        template_store.save_template("方案甲", {**DEFAULT_CONFIG, "margin_top": 2.3})
+        template_store.save_template("方案乙", {**DEFAULT_CONFIG, "margin_top": 2.4})
+        applied = []
+        dialog = self._make(DEFAULT_CONFIG, applied)
+        dialog.show()
+        monkeypatch.setattr(
+            QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
+        )
+        monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: None))
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+
+        # 另存为新模板（保存编辑器当前配置）
+        dialog.editor.entries["margin_top"].setText("2.75")
+        prompts = iter(["新模板"])
+        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: (next(prompts), True)))
+        dialog.save_as_btn.click()
+        assert template_store.load_template("新模板")["margin_top"] == pytest.approx(2.75)
+        assert dialog._selected_name() == "新模板"
+
+        # 重命名
+        prompts = iter(["新模板改"])
+        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: (next(prompts), True)))
+        dialog.rename_btn.click()
+        assert template_store.load_template("新模板") is None
+        assert template_store.load_template("新模板改") is not None
+        assert dialog._selected_name() == "新模板改"
+
+        # 应用：先保存编辑器改动，再回调主界面
+        dialog.editor.entries["margin_left"].setText("1.25")
+        dialog.apply_btn.click()
+        assert applied == ["新模板改"]
+        assert template_store.load_template("新模板改")["margin_left"] == pytest.approx(1.25)
+
+        # 删除当前选中的模板
+        dialog2 = self._make(DEFAULT_CONFIG, applied)
+        dialog2.show()
+        count_before = dialog2.template_list.count()
+        deleted_name = dialog2._selected_name()
+        dialog2.delete_btn.click()
+        assert dialog2.template_list.count() == count_before - 1
+        assert template_store.load_template(deleted_name) is None
+
+    def test_rename_conflict_warns(self, qapp, tpl_dir, monkeypatch):
+        template_store.save_template("甲", dict(DEFAULT_CONFIG))
+        template_store.save_template("乙", dict(DEFAULT_CONFIG))
+        warnings = []
+        monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
+        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("乙", True)))
+        dialog = self._make(DEFAULT_CONFIG, [])
+        dialog.show()
+        for row in range(dialog.template_list.count()):
+            if dialog.template_list.item(row).data(Qt.ItemDataRole.UserRole) == "甲":
+                dialog.template_list.setCurrentRow(row)
+                break
+        assert dialog._selected_name() == "甲"
+        dialog.rename_btn.click()
+        assert warnings and "已存在" in warnings[0][2]
+        assert template_store.template_exists("甲")
+
+
+class TestSettingsLayout:
+    def test_sidebar_navigation_switches_pages(self, qapp, tpl_dir):
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+        )
+        dialog.show()
+        labels = [dialog.nav_list.item(i).text() for i in range(dialog.nav_list.count())]
+        assert labels == ["常规", "配置模板", "模板与迁移"]
+        assert dialog.stack.currentIndex() == 0
+        dialog.nav_list.setCurrentRow(1)
+        assert dialog.stack.currentIndex() == 1
+        dialog.nav_list.setCurrentRow(2)
+        assert dialog.stack.currentIndex() == 2
+        assert dialog.nav_list.width() > 150
+        dialog.close()
+
+    def test_templates_editor_is_built_lazily(self, qapp, tpl_dir):
+        template_store.save_template("测试模板", {**DEFAULT_CONFIG, "margin_top": 2.2})
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+        )
+        dialog.show()
+        # 常规页不构建重型参数编辑器，避免切换主题/打开设置时重建数百控件
+        assert dialog._editor is None
+        assert dialog.template_list.count() == 1
+        dialog.nav_list.setCurrentRow(1)
+        assert dialog._editor is not None
+        assert dialog.editor.collect_config()["margin_top"] == pytest.approx(2.2)
+        dialog.close()
+
+    def test_search_filters_navigation_items(self, qapp, tpl_dir):
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+        )
+        dialog.show()
+        dialog.search_edit.setText("迁移")
+        visible = [
+            dialog.nav_list.item(i).text()
+            for i in range(dialog.nav_list.count())
+            if not dialog.nav_list.item(i).isHidden()
+        ]
+        assert visible == ["模板与迁移"]
+        assert dialog.stack.currentIndex() == 2
+
+        dialog.search_edit.setText("主题")
+        visible = [
+            dialog.nav_list.item(i).text()
+            for i in range(dialog.nav_list.count())
+            if not dialog.nav_list.item(i).isHidden()
+        ]
+        assert visible == ["常规"]
+        assert dialog.stack.currentIndex() == 0
+
+        dialog.search_edit.setText("输出")
+        visible = [
+            dialog.nav_list.item(i).text()
+            for i in range(dialog.nav_list.count())
+            if not dialog.nav_list.item(i).isHidden()
+        ]
+        assert visible == ["常规"]
+
+        dialog.search_edit.setText("不存在的关键词")
+        assert all(dialog.nav_list.item(i).isHidden() for i in range(dialog.nav_list.count()))
+
+        dialog.search_edit.setText("")
+        assert all(not dialog.nav_list.item(i).isHidden() for i in range(dialog.nav_list.count()))
+        dialog.close()
+
+
+class TestOutputDirectorySetting:
+    def test_output_dir_setting_persists_and_restores(self, qapp, tpl_dir, tmp_path, monkeypatch):
+        hs_dir = tmp_path / "hs-words"
+        monkeypatch.setattr(config_store, "app_home_dir", lambda: hs_dir)
+        monkeypatch.setattr(config_store, "ui_prefs_path", lambda: hs_dir / "ui.json")
+        downloads = tmp_path / "Downloads"
+        monkeypatch.setattr(config_store, "user_downloads_dir", lambda: downloads)
+        events = []
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+            log_callback=lambda message: None,
+            current_theme_provider=lambda: "light",
+            on_output_dir_change=lambda: events.append("changed"),
+        )
+        dialog.show()
+        assert dialog.output_path_label.fullText() == str(downloads)
+        assert dialog.restore_output_dir_btn.isEnabled() is False
+
+        custom = tmp_path / "custom_out"
+        custom.mkdir()
+        monkeypatch.setattr(
+            QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: str(custom))
+        )
+        dialog.change_output_dir_btn.click()
+        assert config_store.load_output_dir_setting() == str(custom)
+        assert config_store.resolved_output_dir() == custom
+        assert dialog.output_path_label.fullText() == f"{custom}（自定义）"
+        assert dialog.restore_output_dir_btn.isEnabled() is True
+        prefs = json.loads((hs_dir / "ui.json").read_text(encoding="utf-8"))
+        assert prefs["output_dir"] == str(custom)
+        assert events == ["changed"]
+
+        dialog.restore_output_dir_btn.click()
+        assert config_store.load_output_dir_setting() is None
+        assert config_store.resolved_output_dir() == downloads
+        assert dialog.output_path_label.fullText() == str(downloads)
+        assert dialog.restore_output_dir_btn.isEnabled() is False
+        assert events == ["changed", "changed"]
+        dialog.close()

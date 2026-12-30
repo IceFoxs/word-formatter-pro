@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Word Formatter Pro</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D4ED8"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="226" fill="url(#bg)"/>
+  <rect x="256" y="174" width="461" height="645" rx="46" fill="#FFFFFF" fill-opacity="0.96"/>
+  <path d="M584 174 L717 307 L584 307 Z" fill="#BFDDFE"/>
+  <rect x="328" y="415" width="196" height="29" rx="14.5" fill="#2563EB" fill-opacity="0.92"/>
+  <rect x="328" y="505" width="247" height="29" rx="14.5" fill="#3B82F6" fill-opacity="0.92"/>
+  <rect x="328" y="595" width="222" height="29" rx="14.5" fill="#3B82F6" fill-opacity="0.92"/>
+  <rect x="328" y="685" width="146" height="29" rx="14.5" fill="#3B82F6" fill-opacity="0.92"/>
+  <circle cx="732" cy="753" r="189" fill="#10B981"/>
+  <circle cx="732" cy="753" r="158" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="8"/>
+  <polyline points="661.4,755 718.3,809.8 808.4,702" fill="none" stroke="#FFFFFF" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="661.4" cy="755" r="13.5" fill="#FFFFFF"/>
+  <circle cx="718.3" cy="809.8" r="13.5" fill="#FFFFFF"/>
+  <circle cx="808.4" cy="702" r="13.5" fill="#FFFFFF"/>
+</svg>

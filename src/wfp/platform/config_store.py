@@ -1,0 +1,333 @@
+"""Configuration storage with legacy migration (platform-aware)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Optional, Tuple
+
+from platformdirs import user_config_dir as _user_config_dir
+
+from ..config import (
+    BOOLEAN_KEYS,
+    DEFAULT_CONFIG,
+    SHIPPED_DEFAULT_CONFIG,
+)
+from ..engine.core import WordProcessor
+from ..version import APP_ID
+
+CONFIG_FILENAME = "config.json"
+UI_PREFS_FILENAME = "ui.json"
+LEGACY_CONFIG_FILENAME = "default_config.json"
+APP_HOME_DIR_NAME = "hs-words"
+TEMPLATE_DIR_NAME = "template"
+
+
+def _home_from_env(environ: dict, is_windows: bool) -> Optional[Path]:
+    """Resolve the user's home directory from environment variables."""
+    if is_windows:
+        profile = (environ.get("USERPROFILE") or "").strip()
+        if profile:
+            return Path(profile)
+        drive = (environ.get("HOMEDRIVE") or "").strip()
+        tail = (environ.get("HOMEPATH") or "").strip()
+        if drive and tail:
+            return Path(drive + tail)
+        home = (environ.get("HOME") or "").strip()
+        return Path(home) if home else None
+    home = (environ.get("HOME") or "").strip()
+    return Path(home) if home else None
+
+
+def user_home_dir() -> Path:
+    """User home directory on both Windows (%USERPROFILE%) and macOS/Linux ($HOME)."""
+    resolved = _home_from_env(dict(os.environ), os.name == "nt")
+    if resolved is not None:
+        return resolved
+    try:
+        return Path.home()
+    except Exception:
+        return Path(os.path.expanduser("~"))
+
+
+def app_home_dir() -> Path:
+    """Fixed configuration home under the user's home directory (<home>/hs-words)."""
+    return user_home_dir() / APP_HOME_DIR_NAME
+
+
+def user_config_dir() -> Path:
+    return app_home_dir()
+
+
+def user_config_path() -> Path:
+    return user_config_dir() / CONFIG_FILENAME
+
+
+def ui_prefs_path() -> Path:
+    return user_config_dir() / UI_PREFS_FILENAME
+
+
+def load_ui_preferences() -> dict:
+    path = ui_prefs_path()
+    if not path.is_file():
+        return {}
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            raw = json.load(handle)
+    except Exception:
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def save_ui_preferences(prefs: dict) -> Path:
+    path = ui_prefs_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {str(k): v for k, v in dict(prefs).items()}
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(payload, handle, ensure_ascii=False, indent=4)
+    return path
+
+
+def load_theme_mode() -> str:
+    mode = str(load_ui_preferences().get("theme", "")).strip().lower()
+    return mode if mode in ("light", "dark") else "light"
+
+
+def save_theme_mode(mode: str) -> Path:
+    normalized = "dark" if str(mode or "").strip().lower() == "dark" else "light"
+    prefs = load_ui_preferences()
+    prefs["theme"] = normalized
+    return save_ui_preferences(prefs)
+
+
+def load_template_dir_setting() -> Optional[str]:
+    value = load_ui_preferences().get("template_dir")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def save_template_dir_setting(path: Optional[str]) -> Path:
+    prefs = load_ui_preferences()
+    if path and str(path).strip():
+        prefs["template_dir"] = str(Path(path).expanduser())
+    else:
+        prefs.pop("template_dir", None)
+    return save_ui_preferences(prefs)
+
+
+def _windows_downloads_dir() -> Optional[Path]:
+    """Resolve the Windows Downloads known folder (handles redirected/localized paths)."""
+    try:  # pragma: no cover - Windows only
+        import ctypes
+        from ctypes import wintypes
+
+        class _GUID(ctypes.Structure):
+            _fields_ = [
+                ("Data1", wintypes.DWORD),
+                ("Data2", wintypes.WORD),
+                ("Data3", wintypes.WORD),
+                ("Data4", ctypes.c_ubyte * 8),
+            ]
+
+        folder_id = _GUID(
+            0x374DE290,
+            0x123F,
+            0x4565,
+            (ctypes.c_ubyte * 8)(
+                0x91, 0x64, 0x39, 0xC4, 0x92, 0x5E, 0x46, 0x7B
+            ),
+        )
+        path_ptr = ctypes.c_void_p()
+        shell32 = ctypes.windll.shell32
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        result = shell32.SHGetKnownFolderPath(
+            ctypes.byref(folder_id), 0, None, ctypes.byref(path_ptr)
+        )
+        if result == 0 and path_ptr.value:
+            try:
+                value = ctypes.wstring_at(path_ptr.value)
+            finally:
+                ole32 = ctypes.windll.ole32
+                ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+                ole32.CoTaskMemFree(path_ptr)
+            if value and value.strip():
+                return Path(value)
+    except Exception:
+        pass
+    return None
+
+
+def _xdg_downloads_dir(home: Path) -> Optional[Path]:
+    """Resolve the XDG Downloads directory on Linux."""
+    try:
+        env_dir = (os.environ.get("XDG_DOWNLOAD_DIR") or "").strip()
+        if env_dir:
+            if env_dir.startswith("$HOME"):
+                env_dir = str(home) + env_dir[len("$HOME"):]
+            if env_dir.startswith("/"):
+                return Path(env_dir)
+        config_home = (os.environ.get("XDG_CONFIG_HOME") or "").strip()
+        config_dir = Path(config_home) if config_home else home / ".config"
+        user_dirs = config_dir / "user-dirs.dirs"
+        if user_dirs.is_file():
+            for line in user_dirs.read_text(encoding="utf-8", errors="ignore").splitlines():
+                stripped = line.strip()
+                if not stripped.startswith("XDG_DOWNLOAD_DIR="):
+                    continue
+                raw = stripped.split("=", 1)[1].strip().strip('"')
+                if raw.startswith("$HOME"):
+                    raw = str(home) + raw[len("$HOME"):]
+                elif raw.startswith("~"):
+                    raw = str(home) + raw[1:]
+                if raw.startswith("/"):
+                    return Path(raw)
+    except Exception:
+        pass
+    return None
+
+
+def user_downloads_dir() -> Path:
+    """Platform Downloads directory used as the default output location."""
+    home = user_home_dir()
+    if os.name == "nt":
+        resolved = _windows_downloads_dir()
+        return resolved if resolved is not None else home / "Downloads"
+    if sys.platform == "darwin":
+        return home / "Downloads"
+    resolved = _xdg_downloads_dir(home)
+    return resolved if resolved is not None else home / "Downloads"
+
+
+def default_output_dir() -> Path:
+    """Default directory for formatted output files (platform Downloads folder)."""
+    return user_downloads_dir()
+
+
+def load_output_dir_setting() -> Optional[str]:
+    value = load_ui_preferences().get("output_dir")
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return None
+
+
+def save_output_dir_setting(path: Optional[str]) -> Path:
+    prefs = load_ui_preferences()
+    if path and str(path).strip():
+        prefs["output_dir"] = str(Path(path).expanduser())
+    else:
+        prefs.pop("output_dir", None)
+    return save_ui_preferences(prefs)
+
+
+def resolved_output_dir() -> Path:
+    """Effective output directory: saved setting if present, else the default."""
+    setting = load_output_dir_setting()
+    if setting:
+        return Path(setting).expanduser()
+    return default_output_dir()
+
+
+def legacy_platform_config_path() -> Path:
+    """Previous platformdirs location, read-only migration source."""
+    return Path(_user_config_dir(APP_ID)) / CONFIG_FILENAME
+
+
+def _legacy_config_candidates() -> list[Path]:
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / LEGACY_CONFIG_FILENAME)
+    candidates.append(Path.cwd() / LEGACY_CONFIG_FILENAME)
+    package_root = Path(__file__).resolve().parents[2]
+    candidates.append(package_root / LEGACY_CONFIG_FILENAME)
+    unique: list[Path] = []
+    for path in candidates:
+        if path not in unique:
+            unique.append(path)
+    return unique
+
+
+def normalize_loaded_config(loaded: Optional[dict], base: Optional[dict] = None) -> dict:
+    """Normalize legacy keys and merge with defaults (mirrors original _apply_config rules)."""
+    merged_base = dict(base or DEFAULT_CONFIG)
+    if not loaded:
+        return merged_base
+    loaded = dict(loaded)
+    if "use_custom_english_font" not in loaded and loaded.get("use_times_new_roman"):
+        loaded["use_custom_english_font"] = True
+        loaded.setdefault("english_font", "Times New Roman")
+    if "blank_line_mode" not in loaded:
+        loaded["blank_line_mode"] = WordProcessor._normalize_blank_line_mode(
+            None, remove_blank_lines=loaded.get("remove_blank_lines", True)
+        )
+    else:
+        loaded["blank_line_mode"] = WordProcessor._normalize_blank_line_mode(
+            loaded.get("blank_line_mode"),
+            remove_blank_lines=loaded.get("remove_blank_lines", True),
+        )
+    result = {**merged_base, **loaded}
+    # Legacy-only keys are consumed above and dropped from the normalized schema.
+    result.pop("use_times_new_roman", None)
+    result.pop("remove_blank_lines", None)
+    for key, default_value in merged_base.items():
+        value = result.get(key)
+        if value is None:
+            result[key] = default_value
+        elif isinstance(value, str) and not value.strip():
+            result[key] = default_value
+    return result
+
+
+def load_initial_config() -> Tuple[dict, str]:
+    """Load user config, else a legacy default_config.json, else shipped defaults.
+
+    Returns (config, human readable source description).
+    """
+    user_path = user_config_path()
+    if user_path.exists():
+        try:
+            with open(user_path, "r", encoding="utf-8") as f:
+                return normalize_loaded_config(json.load(f)), f"用户配置: {user_path}"
+        except Exception as exc:  # corrupted user config -> fall back
+            return dict(SHIPPED_DEFAULT_CONFIG), f"用户配置读取失败({exc})，使用随附默认配置"
+    legacy_path = legacy_platform_config_path()
+    if legacy_path.is_file():
+        try:
+            with open(legacy_path, "r", encoding="utf-8") as f:
+                return normalize_loaded_config(json.load(f)), f"已迁移旧版用户配置: {legacy_path}"
+        except Exception:
+            pass
+    for candidate in _legacy_config_candidates():
+        if candidate.is_file():
+            try:
+                with open(candidate, "r", encoding="utf-8") as f:
+                    return normalize_loaded_config(json.load(f)), f"已迁移旧版默认配置: {candidate}"
+            except Exception:
+                continue
+    return dict(SHIPPED_DEFAULT_CONFIG), "使用内置随附默认配置"
+
+
+def save_user_config(config: dict) -> Path:
+    path = user_config_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ordered = {key: config[key] for key in DEFAULT_CONFIG if key in config}
+    for key in BOOLEAN_KEYS:
+        if key in config and key not in ordered:
+            ordered[key] = config[key]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(ordered, f, ensure_ascii=False, indent=4)
+    return path
+
+
+def save_config_file(config: dict, path: str | os.PathLike) -> None:
+    ordered = {key: config[key] for key in DEFAULT_CONFIG if key in config}
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(ordered, f, ensure_ascii=False, indent=4)

@@ -1,0 +1,2 @@
+Marker data file: keeps the docx/parts directory present in frozen bundles so
+python-docx template lookup (docx/parts/../templates/*.xml) resolves on disk.

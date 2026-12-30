@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Generate application icons and small UI assets (no external art required)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageDraw
+
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "src" / "wfp" / "ui" / "assets"
+PACKAGING_ICONS = ROOT / "packaging" / "icons"
+BUILD = ROOT / "build" / "icons"
+
+
+def _lerp(a, b, t):
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+
+
+def make_app_icon(size: int = 1024) -> Image.Image:
+    top = (29, 78, 216)      # #1D4ED8
+    bottom = (56, 189, 248)  # #38BDF8
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    grad = Image.new("RGBA", (size, size))
+    px = grad.load()
+    for y in range(size):
+        t = y / max(1, size - 1)
+        color = _lerp(top, bottom, t) + (255,)
+        for x in range(size):
+            px[x, y] = color
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (40, 40, size - 40, size - 40), radius=int(size * 0.22), fill=255
+    )
+    img.paste(grad, (0, 0), mask)
+    d = ImageDraw.Draw(img)
+
+    # document page
+    left, top_y, right, bottom_y = int(size * 0.25), int(size * 0.17), int(size * 0.70), int(size * 0.80)
+    d.rounded_rectangle((left, top_y, right, bottom_y), radius=int(size * 0.045),
+                        fill=(255, 255, 255, 245))
+    fold = int(size * 0.13)
+    d.polygon(
+        [(right - fold, top_y), (right, top_y + fold), (right - fold, top_y + fold)],
+        fill=(191, 219, 254, 255),
+    )
+    line_color = (59, 130, 246, 255)
+    line_x0 = left + int(size * 0.07)
+    widths = [0.62, 0.78, 0.70, 0.46]
+    y = top_y + int(size * 0.235)
+    for i, w in enumerate(widths):
+        x1 = line_x0 + int((right - line_x0 - int(size * 0.07)) * w)
+        h = max(6, int(size * 0.028))
+        d.rounded_rectangle((line_x0, y, x1, y + h), radius=h // 2,
+                            fill=(37, 99, 235, 235) if i == 0 else line_color)
+        y += int(size * 0.088)
+
+    # accent badge with check
+    cx, cy, r = int(size * 0.715), int(size * 0.735), int(size * 0.185)
+    d.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(16, 185, 129, 255))
+    d.ellipse((cx - r + int(size * 0.03), cy - r + int(size * 0.03),
+               cx + r - int(size * 0.03), cy + r - int(size * 0.03)),
+              outline=(255, 255, 255, 60), width=max(3, int(size * 0.008)))
+    s = r * 0.52
+    pts = [(cx - s * 0.72, cy + s * 0.02), (cx - s * 0.14, cy + s * 0.58), (cx + s * 0.78, cy - s * 0.52)]
+    d.line(pts, fill=(255, 255, 255, 255), width=max(10, int(size * 0.026)), joint="curve")
+    for p in (pts[0], pts[1], pts[2]):
+        rr = max(5, int(size * 0.013))
+        d.ellipse((p[0] - rr, p[1] - rr, p[0] + rr, p[1] + rr), fill=(255, 255, 255, 255))
+    return img
+
+
+def make_check_asset() -> Image.Image:
+    img = Image.new("RGBA", (14, 14), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pts = [(2.8, 7.3), (5.8, 10.2), (11.2, 3.9)]
+    d.line(pts, fill=(255, 255, 255, 255), width=2, joint="curve")
+    for p in pts:
+        d.ellipse((p[0] - 1, p[1] - 1, p[0] + 1, p[1] + 1), fill=(255, 255, 255, 255))
+    return img
+
+
+def make_arrow_down_asset(color=(100, 116, 139, 255)) -> Image.Image:
+    img = Image.new("RGBA", (12, 12), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    pts = [(2.4, 4.4), (6.0, 8.0), (9.6, 4.4)]
+    d.line(pts, fill=color, width=2, joint="curve")
+    for p in pts:
+        d.ellipse((p[0] - 0.8, p[1] - 0.8, p[0] + 0.8, p[1] + 0.8), fill=color)
+    return img
+
+
+APP_ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Word Formatter Pro</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1D4ED8"/>
+      <stop offset="1" stop-color="#38BDF8"/>
+    </linearGradient>
+  </defs>
+  <rect x="40" y="40" width="944" height="944" rx="226" fill="url(#bg)"/>
+  <rect x="256" y="174" width="461" height="645" rx="46" fill="#FFFFFF" fill-opacity="0.96"/>
+  <path d="M584 174 L717 307 L584 307 Z" fill="#BFDDFE"/>
+  <rect x="328" y="415" width="196" height="29" rx="14.5" fill="#2563EB" fill-opacity="0.92"/>
+  <rect x="328" y="505" width="247" height="29" rx="14.5" fill="#3B82F6" fill-opacity="0.92"/>
+  <rect x="328" y="595" width="222" height="29" rx="14.5" fill="#3B82F6" fill-opacity="0.92"/>
+  <rect x="328" y="685" width="146" height="29" rx="14.5" fill="#3B82F6" fill-opacity="0.92"/>
+  <circle cx="732" cy="753" r="189" fill="#10B981"/>
+  <circle cx="732" cy="753" r="158" fill="none" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="8"/>
+  <polyline points="661.4,755 718.3,809.8 808.4,702" fill="none" stroke="#FFFFFF" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="661.4" cy="755" r="13.5" fill="#FFFFFF"/>
+  <circle cx="718.3" cy="809.8" r="13.5" fill="#FFFFFF"/>
+  <circle cx="808.4" cy="702" r="13.5" fill="#FFFFFF"/>
+</svg>
+"""
+
+
+def write_assets() -> None:
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    PACKAGING_ICONS.mkdir(parents=True, exist_ok=True)
+    BUILD.mkdir(parents=True, exist_ok=True)
+
+    icon = make_app_icon(1024)
+    icon.save(ASSETS / "app_icon.png")
+    (ASSETS / "app_icon.svg").write_text(APP_ICON_SVG, encoding="utf-8")
+    make_check_asset().save(ASSETS / "check.png")
+    make_arrow_down_asset().save(ASSETS / "arrow_down.png")
+    make_arrow_down_asset(color=(148, 163, 184, 255)).save(ASSETS / "arrow_down_light.png")
+
+    # Windows .ico (multi-size)
+    ico_sizes = [16, 24, 32, 48, 64, 128, 256]
+    ico_path = PACKAGING_ICONS / "app.ico"
+    icon.resize((256, 256), Image.LANCZOS).save(
+        ico_path, format="ICO", sizes=[(s, s) for s in ico_sizes]
+    )
+
+    # PNG used for runtime window icon
+    icon.resize((512, 512), Image.LANCZOS).save(PACKAGING_ICONS / "app_icon.png")
+    icon.resize((256, 256), Image.LANCZOS).save(ASSETS / "app_icon_256.png")
+
+    # macOS .icns via iconutil
+    iconset = BUILD / "WordFormatterPro.iconset"
+    if iconset.exists():
+        for child in iconset.iterdir():
+            child.unlink()
+    iconset.mkdir(parents=True, exist_ok=True)
+    for base in (16, 32, 128, 256, 512):
+        icon.resize((base, base), Image.LANCZOS).save(iconset / f"icon_{base}x{base}.png")
+        icon.resize((base * 2, base * 2), Image.LANCZOS).save(
+            iconset / f"icon_{base}x{base}@2x.png"
+        )
+    icns_path = PACKAGING_ICONS / "WordFormatterPro.icns"
+    if sys.platform == "darwin":
+        subprocess.run(["iconutil", "-c", "icns", str(iconset), "-o", str(icns_path)], check=True)
+        print("generated", icns_path)
+    print("generated assets in", ASSETS, "and", PACKAGING_ICONS)
+
+
+if __name__ == "__main__":
+    write_assets()
