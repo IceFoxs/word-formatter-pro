@@ -160,7 +160,13 @@ cat /tmp/smoke_gui.txt        # 期望输出 OK
 dist/wfp-cli format sample.txt -o out/
 ```
 
-CI 工作流见 `.github/workflows/build.yml`（macOS + Windows 矩阵：跑测试并上传构建产物）。
+CI 工作流见 `.github/workflows/build.yml`：
+
+- 触发：推送到 `main`、Pull Request、手动 `workflow_dispatch`、以及推送 `v*` 标签。
+- 矩阵：`macos-15`（Apple Silicon）、`macos-15-intel`（Intel）、`windows-latest`（x64）。
+- 每个平台依次执行：安装依赖 → 跑全量测试（离屏 Qt）→ 构建安装包（macOS：`.app` / `wfp-cli` / `.dmg`；Windows：`WordFormatterPro.exe` / `wfp-cli.exe` / 便携 zip / Inno Setup 安装包）→ 成品冒烟测试（CLI 排版 + 打包 App 自检输出 `OK`）→ 上传构建产物（Actions Artifacts）。
+- Windows 构建自动通过 Chocolatey 安装 Inno Setup；简体中文安装界面语言包随仓库提供（`packaging/windows/ChineseSimplified.isl`）。
+- 推送 `v*` 标签时，自动把三个平台的安装包上传到对应的 GitHub Release（带自动生成 Release Notes）。
 
 ## 与原版 v2.7.6 的差异
 
