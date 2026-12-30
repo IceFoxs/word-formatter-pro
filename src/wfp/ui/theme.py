@@ -1074,8 +1074,14 @@ def _objc_send(obj, selector: str, *args, restype=None):
     sel = lib.sel_registerName(selector.encode("ascii"))
     msg = lib.objc_msgSend
     msg.restype = ctypes.c_void_p if restype is None else restype
-    msg.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [type(a) for a in args]
-    return msg(ctypes.c_void_p(int(obj)), sel, *args)
+    # Python int 参数按 Objective-C 对象/指针传递（ctypes 会把裸 int 当成 32 位 c_int，
+    # 在 64 位进程里会截断指针导致调用抛错）。
+    converted = [
+        ctypes.c_void_p(arg) if isinstance(arg, int) and not isinstance(arg, bool) else arg
+        for arg in args
+    ]
+    msg.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [type(a) for a in converted]
+    return msg(ctypes.c_void_p(int(obj)), sel, *converted)
 
 
 def _ns_color(hex_color: str):
@@ -1097,7 +1103,8 @@ def _ns_color(hex_color: str):
     return color
 
 
-def _apply_macos_titlebar(window: QWidget, bg_hex: str) -> None:
+def _apply_macos_titlebar(window: QWidget, bg_hex: str, mode: str = "light") -> None:
+    """Make the macOS native titlebar blend with the in-app header color."""
     try:
         import ctypes
 
@@ -1107,9 +1114,33 @@ def _apply_macos_titlebar(window: QWidget, bg_hex: str) -> None:
         ns_window = _objc_send(view, "window")
         if not ns_window:
             return
-        _objc_send(ns_window, "setTitlebarAppearsTransparent:", ctypes.c_bool(True), restype=ctypes.c_void_p)
-        _objc_send(ns_window, "setBackgroundColor:", _ns_color(bg_hex), restype=ctypes.c_void_p)
         lib = _objc_bindings()
+
+        # 标题栏外观跟随主题：深色主题下原生标题文字与控件自动使用浅色样式
+        try:
+            appearance_name = (
+                b"NSAppearanceNameDarkAqua"
+                if normalize_theme_mode(mode) == "dark"
+                else b"NSAppearanceNameAqua"
+            )
+            ns_string = _objc_send(
+                lib.objc_getClass(b"NSString"),
+                "stringWithUTF8String:",
+                ctypes.c_char_p(appearance_name),
+            )
+            appearance = _objc_send(
+                lib.objc_getClass(b"NSAppearance"),
+                "appearanceNamed:",
+                ns_string,
+            )
+            if appearance:
+                _objc_send(ns_window, "setAppearance:", appearance)
+        except Exception:
+            pass
+
+        # 透明标题栏 + 窗口背景色 = 标题栏与顶部栏同色
+        _objc_send(ns_window, "setTitlebarAppearsTransparent:", ctypes.c_bool(True))
+        _objc_send(ns_window, "setBackgroundColor:", _ns_color(bg_hex))
         sep_sel = lib.sel_registerName(b"setTitlebarSeparatorStyle:")
         if _objc_send(
             ns_window,
@@ -1117,8 +1148,9 @@ def _apply_macos_titlebar(window: QWidget, bg_hex: str) -> None:
             ctypes.c_void_p(sep_sel),
             restype=ctypes.c_bool,
         ):
-            # NSTitlebarSeparatorStyleNone
+            # NSTitlebarSeparatorStyleNone：去掉标题栏与内容之间的分隔线
             _objc_send(ns_window, "setTitlebarSeparatorStyle:", ctypes.c_long(0), restype=ctypes.c_void_p)
+        _objc_send(ns_window, "invalidateShadow", restype=ctypes.c_void_p)
     except Exception:
         pass
 
@@ -1172,7 +1204,7 @@ def _apply_native_titlebar(window: QWidget, mode: str) -> None:
         return
     bg_hex, fg_hex = _titlebar_colors(window, mode)
     if platform == "cocoa":
-        _apply_macos_titlebar(window, bg_hex)
+        _apply_macos_titlebar(window, bg_hex, mode)
     elif platform == "windows":  # pragma: no cover - Windows only
         _apply_windows_titlebar(window, mode, bg_hex, fg_hex)
 

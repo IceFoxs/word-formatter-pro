@@ -74,7 +74,9 @@ jobs:
           fi
           echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           if [[ -n "${RELEASE_TAG}" ]]; then
-            echo "Build artifacts will be uploaded to GitHub Release ${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
+            echo "构建产物将在本平台构建 + 冒烟通过后立即上传至 GitHub Release **${RELEASE_TAG}**。" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "本次由 \`${GITHUB_EVENT_NAME}\` 触发（非标签 / Release / 手动指定版本），仅构建并上传 Actions Artifacts，**不会上传 GitHub Release**。如需上传：发布 Release、推送 \`v*\` 标签，或在 Actions 页面手动 **Run workflow** 并填写 \`version\`（如 \`1.0.0\`）。" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Install dependencies
