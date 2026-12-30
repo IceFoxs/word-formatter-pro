@@ -1,25 +1,22 @@
 name: Build installers
 
+# 仅在 GitHub 发布 Release（release published）时自动执行；
+# 另保留手动 workflow_dispatch（可填版本号，用于补打/重跑对应 Release 的安装包）。
+# 普通 push / PR 不再自动构建。
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   release:
     types: [published]
-  pull_request:
   workflow_dispatch:
     inputs:
       version:
-        description: "可选：本次构建使用的版本号（如 3.0.1；留空使用仓库内版本）"
+        description: "可选：本次构建使用的版本号（如 1.0.0；留空使用仓库内版本，不向 Release 上传）"
         required: false
         default: ""
         type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # PR 和普通分支推送：同 ref 新运行自动取消旧运行，避免被排队中的旧任务阻塞；
-  # 标签 / Release / 手动指定版本：串行执行，不互相取消。
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')) }}
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.version || github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -45,6 +42,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Release 触发时构建该 Release 对应标签的代码；手动触发时使用默认分支。
+          ref: ${{ github.event_name == 'release' && github.event.release.tag_name || 'main' }}
 
       - uses: actions/setup-python@v5
         with:
@@ -57,15 +57,20 @@ jobs:
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          RELEASE_EVENT_TAG: ${{ github.event.release.tag_name }}
         run: |
           VERSION=""
           RELEASE_TAG=""
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          if [[ -n "${RELEASE_EVENT_TAG}" ]]; then
+            # release published 触发：直接使用该 Release 的 tag（如 v1.0.0）。
+            RELEASE_TAG="${RELEASE_EVENT_TAG}"
+            VERSION="${RELEASE_TAG#v}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
             RELEASE_TAG="${GITHUB_REF_NAME}"
           elif [[ -n "${INPUT_VERSION}" ]]; then
-            VERSION="${INPUT_VERSION}"
-            RELEASE_TAG="v${INPUT_VERSION}"
+            VERSION="${INPUT_VERSION#v}"
+            RELEASE_TAG="v${VERSION}"
           fi
           if [[ -n "${VERSION}" ]]; then
             python tools/set_version.py "${VERSION}"
@@ -76,7 +81,7 @@ jobs:
           if [[ -n "${RELEASE_TAG}" ]]; then
             echo "构建产物将在本平台构建 + 冒烟通过后立即上传至 GitHub Release **${RELEASE_TAG}**。" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "本次由 \`${GITHUB_EVENT_NAME}\` 触发（非标签 / Release / 手动指定版本），仅构建并上传 Actions Artifacts，**不会上传 GitHub Release**。如需上传：发布 Release、推送 \`v*\` 标签，或在 Actions 页面手动 **Run workflow** 并填写 \`version\`（如 \`1.0.0\`）。" >> "$GITHUB_STEP_SUMMARY"
+            echo "本次由 \`${GITHUB_EVENT_NAME}\` 触发（未指定版本），仅构建并上传 Actions Artifacts，**不会上传 GitHub Release**。如需上传：在 Actions 页面手动 **Run workflow** 并填写 \`version\`（如 \`1.0.0\`）。" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Install dependencies

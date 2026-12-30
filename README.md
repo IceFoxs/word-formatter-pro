@@ -141,7 +141,7 @@ python tools/set_version.py --show       # 打印当前版本号
 - `packaging/windows/installer.iss`：Inno Setup `MyAppVersion`（纯数值 `X.Y.Z`）
 - `README.md`：文档中已有的版本号字样
 
-CI 在推送 `v*` 标签（如 `git tag v3.0.1 && git push origin v3.0.1`）或手动运行 `workflow_dispatch` 并填写 `version` 时，会自动执行 `python tools/set_version.py <版本号>` 后再构建，无需手动改文件；普通分支/PR 构建则执行 `--check` 校验版本号是否保持一致。
+CI 在发布 GitHub Release 时自动读取 Release 的标签版本号，或手动运行 `workflow_dispatch` 并填写 `version` 时，会自动执行 `python tools/set_version.py <版本号>` 后再构建，无需手动改文件。
 
 ### macOS（在 macOS 上执行）
 
@@ -183,12 +183,13 @@ dist/wfp-cli format sample.txt -o out/
 
 CI 工作流见 `.github/workflows/build.yml`：
 
-- 触发：推送到 `main`、Pull Request、**发布 GitHub Release（`release: published`）**、手动 `workflow_dispatch`（可填版本号）、以及推送 `v*` 标签。
-- 版本号：推送 `v*` 标签或发布 Release 时自动取标签中的版本号并写入 `version.py` / `pyproject.toml` / Windows 版本资源 / Inno Setup / README；普通构建校验版本号一致性。
-- 矩阵：`macos-15-intel`（Intel x86_64）、`windows-latest`（x64）；暂不构建 macOS Apple Silicon（arm64）版本。
+- 触发：**仅在发布 GitHub Release（`release: published`）时自动执行**；普通 `push` / PR 不再触发构建。另保留手动 `workflow_dispatch`（可填版本号）用于补打或重跑。
+- 版本号：发布 Release 时自动取 Release 标签（如 `v1.0.0` → `1.0.0`）并写入 `version.py` / `pyproject.toml` / Windows 版本资源 / Inno Setup / README；手动触发未填版本时执行 `--check` 校验版本号一致性。
+- 矩阵：`macos-15-intel`（Intel x86_64）、`windows-latest`（x64）；暂不构建 macOS Apple Silicon（arm64）版本，arm64 由独立手动工作流构建。
 - 每个平台依次执行：安装依赖 → 跑全量测试（离屏 Qt）→ 构建安装包（macOS：`.app` / `wfp-cli` / `.dmg`；Windows：`WordFormatterPro.exe` / `wfp-cli.exe` / 便携 zip / Inno Setup 安装包）→ 成品冒烟测试（CLI 排版 + 打包 App 自检输出 `OK`）→ 上传构建产物（Actions Artifacts）。
 - Windows 构建自动通过 Chocolatey 安装 Inno Setup；简体中文安装界面语言包随仓库提供（`packaging/windows/ChineseSimplified.isl`）。
-- 发布 Release 或推送 `v*` 标签时，**每个平台构建并冒烟通过后立即上传本平台安装包到对应的 GitHub Release**（不等待其他平台完成；已有 Release 只追加/覆盖产物文件、不改已有说明；仅有标签时自动创建 Release 并生成 Release Notes）；手动运行 `workflow_dispatch` 并填写 `version` 也会把产物上传到对应 `v<version>` 的 Release。普通 `main` 分支推送只构建并上传 Actions Artifacts，不上传 Release。
+- 发布 Release 时，**每个平台构建并冒烟通过后立即上传本平台安装包到该 Release**（不等待其他平台完成；已有 Release 只追加/覆盖产物文件、不改已有说明）。手动运行 `workflow_dispatch` 并填写 `version` 时同样上传到对应 `v<version>` 的 Release（用于补打历史版本）。
+- 注意：Release 触发时工作流与构建代码取自该 Release 对应标签的提交，因此发布前请确保标签指向包含最新工作流/打包脚本的提交。
 
 ### 单独构建 macOS Apple Silicon（arm64）
 
