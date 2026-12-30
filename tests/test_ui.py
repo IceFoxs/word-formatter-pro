@@ -434,10 +434,10 @@ class TestSvgLogo:
 
         logo = window.findChild(QLabel, "AppLogo")
         assert logo is not None
-        assert logo.size().width() == 30 and logo.size().height() == 30
+        assert logo.size().width() == 28 and logo.size().height() == 28
         pix = logo.pixmap()
         assert pix is not None and not pix.isNull()
-        assert pix.width() >= 30 and pix.height() >= 30
+        assert pix.width() >= 28 and pix.height() >= 28
 
     def test_settings_button_uses_tinted_svg_gear(self, window):
         from wfp.ui.theme import asset_path, render_svg_pixmap
@@ -652,7 +652,9 @@ class TestThemeSwitching:
 
         window.show()
         QApplication.processEvents()
-        assert window.property("wfpTitlebarBg") == "surface"
+        from PySide6.QtCore import Qt
+
+        assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
         dialog = SettingsDialog(
             window.panel.collect_config,
             window.panel.apply_named_template,
@@ -681,7 +683,9 @@ class TestThemeSwitching:
         assert window.styleSheet() == window_sheet
         assert dialog.styleSheet() == dialog_sheet
         assert qapp.styleSheet() == ""
-        assert window.palette().color(QPalette.ColorRole.Window).name() == "#0e1524"
+        # 主窗口为透明无边框圆角窗口（Window 角色透明），其内容跟随应用调色板
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#0e1524"
+        assert window.palette().color(QPalette.ColorRole.AlternateBase).name() == "#172133"
         assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#0e1524"
         if qapp.styleHints().colorScheme() != Qt.ColorScheme.Unknown:
             assert qapp.styleHints().colorScheme() == Qt.ColorScheme.Dark
@@ -694,7 +698,8 @@ class TestThemeSwitching:
         assert qapp.property("wfpTheme") == "light"
         assert swapped == []
         assert qapp.styleSheet() == ""
-        assert window.palette().color(QPalette.ColorRole.Window).name() == "#f2f5fa"
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f2f5fa"
+        assert window.palette().color(QPalette.ColorRole.AlternateBase).name() == "#ffffff"
         assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#f2f5fa"
         if qapp.styleHints().colorScheme() != Qt.ColorScheme.Unknown:
             assert qapp.styleHints().colorScheme() == Qt.ColorScheme.Light
@@ -735,6 +740,49 @@ class TestThemeSwitching:
         kwargs = calls["kwargs"]
         for key in ("on_theme_change", "current_theme_provider", "on_show_help", "on_reset_layout"):
             assert kwargs.get(key) is not None
+
+    def test_custom_titlebar_window_controls_and_edges(self, window):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtWidgets import QLabel
+
+        from wfp.ui.widgets import TrafficLightButton, WindowControls
+
+        # 隐藏系统自带标题栏（无边框 + 透明背景），由顶栏自绘红黄绿窗口按钮
+        assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
+        assert window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        controls = window.window_controls
+        assert isinstance(controls, WindowControls)
+        buttons = (controls.close_btn, controls.min_btn, controls.zoom_btn)
+        assert [b.kind for b in buttons] == ["close", "minimize", "zoom"]
+        assert all(isinstance(b, TrafficLightButton) for b in buttons)
+        assert controls.parentWidget() is window.top_bar
+        for button in buttons:
+            assert button.width() == button.height() == 14
+            assert button.cursor().shape() == Qt.CursorShape.PointingHandCursor
+        assert [b.toolTip() for b in buttons] == ["关闭", "最小化", "缩放"]
+
+        # 设置按钮位于顶栏最右侧（布局最后一项），旧文案提示已移除
+        layout = window.top_bar.layout()
+        assert layout.itemAt(layout.count() - 1).widget() is window.settings_btn
+        assert window.settings_btn.parentWidget() is window.top_bar
+        assert window.top_bar.findChildren(QLabel, "TopHint") == []
+        assert window.top_bar.height() == 50
+
+        # 无边框窗口的四边/四角缩放命中与光标
+        rect = window.rect()
+        assert window._edges_at(rect.topLeft()) == (Qt.Edge.LeftEdge | Qt.Edge.TopEdge)
+        assert window._edges_at(rect.topRight()) == (Qt.Edge.RightEdge | Qt.Edge.TopEdge)
+        assert window._edges_at(rect.bottomLeft()) == (Qt.Edge.LeftEdge | Qt.Edge.BottomEdge)
+        assert window._edges_at(rect.bottomRight()) == (Qt.Edge.RightEdge | Qt.Edge.BottomEdge)
+        assert window._edges_at(rect.center()) is None
+        center_y = rect.center().y()
+        assert window._edges_at(QPoint(2, center_y)) == Qt.Edge.LeftEdge
+        assert window._edges_at(QPoint(rect.width() - 3, center_y)) == Qt.Edge.RightEdge
+        assert window._cursor_shape_for(Qt.Edge.LeftEdge | Qt.Edge.TopEdge) == Qt.CursorShape.SizeFDiagCursor
+        assert window._cursor_shape_for(Qt.Edge.RightEdge | Qt.Edge.TopEdge) == Qt.CursorShape.SizeBDiagCursor
+        assert window._cursor_shape_for(Qt.Edge.LeftEdge) == Qt.CursorShape.SizeHorCursor
+        assert window._cursor_shape_for(Qt.Edge.BottomEdge) == Qt.CursorShape.SizeVerCursor
+        assert window._cursor_shape_for(None) is None
 
 
 class TestCollapsibleSections:

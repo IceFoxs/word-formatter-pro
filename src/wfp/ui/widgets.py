@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import List, Optional
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette, QTextOption
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPalette, QPen, QPolygonF, QTextOption
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
@@ -307,3 +307,137 @@ class ToggleSwitch(QAbstractButton):
         painter.setBrush(knob_color)
         painter.drawEllipse(knob)
         painter.end()
+
+
+class TrafficLightButton(QAbstractButton):
+    """自绘的红黄绿窗口控制圆点（关闭 / 最小化 / 缩放），不依赖系统标题栏。"""
+
+    # kind -> (常态色, 按下色)
+    COLORS = {
+        "close": ("#FF5F57", "#E0443E"),
+        "minimize": ("#FEBC2E", "#DEA123"),
+        "zoom": ("#28C840", "#1FAD33"),
+    }
+    # 悬停时圆点内显示的深色符号颜色
+    GLYPH_COLORS = {
+        "close": "#5A0E0A",
+        "minimize": "#5C3C00",
+        "zoom": "#0B3A10",
+    }
+    INACTIVE_COLOR = "#D2D5DB"
+    LABELS = {"close": "关闭", "minimize": "最小化", "zoom": "缩放"}
+
+    def __init__(self, kind: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.kind = kind
+        self.setFixedSize(14, 14)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        label = self.LABELS.get(kind, kind)
+        self.setToolTip(label)
+        self.setAccessibleName(label)
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+
+    def _is_active(self) -> bool:
+        window = self.window()
+        # 未显示（如离屏测试）或窗口处于激活状态时按激活态着色
+        return window is None or not window.isVisible() or window.isActiveWindow()
+
+    def _circle_color(self) -> QColor:
+        if not self.isEnabled() or not self._is_active():
+            return QColor(self.INACTIVE_COLOR)
+        base, pressed = self.COLORS.get(self.kind, ("#9AA4B2", "#7A8696"))
+        return QColor(pressed if self.isDown() else base)
+
+    def _draw_glyph(self, painter: QPainter) -> None:
+        color = QColor(self.GLYPH_COLORS.get(self.kind, "#333333"))
+        cx = cy = self.width() / 2.0
+        if self.kind == "zoom":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        QPointF(cx - 3.2, cy - 0.9),
+                        QPointF(cx - 3.2, cy - 3.2),
+                        QPointF(cx - 0.9, cy - 3.2),
+                    ]
+                )
+            )
+            painter.drawPolygon(
+                QPolygonF(
+                    [
+                        QPointF(cx + 3.2, cy + 0.9),
+                        QPointF(cx + 3.2, cy + 3.2),
+                        QPointF(cx + 0.9, cy + 3.2),
+                    ]
+                )
+            )
+            return
+        pen = QPen(color)
+        pen.setWidthF(1.5)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        if self.kind == "close":
+            painter.drawLine(QPointF(cx - 2.7, cy - 2.7), QPointF(cx + 2.7, cy + 2.7))
+            painter.drawLine(QPointF(cx - 2.7, cy + 2.7), QPointF(cx + 2.7, cy - 2.7))
+        else:  # minimize
+            painter.drawLine(QPointF(cx - 2.9, cy), QPointF(cx + 2.9, cy))
+
+    def paintEvent(self, event):  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._circle_color())
+        painter.drawEllipse(QRectF(1.0, 1.0, 12.0, 12.0))
+        if (self.underMouse() or self.isDown()) and self.isEnabled() and self._is_active():
+            self._draw_glyph(painter)
+        painter.end()
+
+    def enterEvent(self, event):  # noqa: N802 (Qt naming)
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):  # noqa: N802 (Qt naming)
+        self.update()
+        super().leaveEvent(event)
+
+
+class WindowRoot(QWidget):
+    """无边框圆角窗口的根容器：按当前主题自绘圆角背景与 1px 边框。
+
+    透明背景的顶层窗口（``WA_TranslucentBackground``）会把 ``Window`` 调色板角色
+    清成透明，因此这里不依赖 QSS 的 ``palette(window)``，而是直接按主题令牌绘制。
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None, radius: float = 10.0):
+        super().__init__(parent)
+        self._radius = float(radius)
+
+    def paintEvent(self, event):  # noqa: N802 (Qt naming)
+        from .theme import current_theme_mode, tokens_for
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        tokens = tokens_for(current_theme_mode())
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setPen(QPen(QColor(tokens.get("border", "#E3E9F2")), 1.0))
+        painter.setBrush(QColor(tokens.get("app_bg", "#F2F5FA")))
+        painter.drawRoundedRect(rect, self._radius, self._radius)
+        painter.end()
+
+
+class WindowControls(QWidget):
+    """标题栏左侧的一组窗口控制按钮：关闭（红）、最小化（黄）、缩放（绿）。"""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self.close_btn = TrafficLightButton("close", self)
+        self.min_btn = TrafficLightButton("minimize", self)
+        self.zoom_btn = TrafficLightButton("zoom", self)
+        for button in (self.close_btn, self.min_btn, self.zoom_btn):
+            layout.addWidget(button)
+        self.setFixedHeight(14)

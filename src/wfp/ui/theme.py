@@ -199,14 +199,21 @@ QWidget {
     color: @text;
 }
 
-QMainWindow, QWidget#AppRoot {
-    background: @app_bg;
+QMainWindow {
+    background: transparent;
+}
+/* 主窗口根容器为透明背景的无边框圆角窗口，背景由 WindowRoot 自绘（见 widgets.py） */
+QWidget#AppRoot {
+    background: transparent;
+    border: none;
 }
 
 /* ---------------- top bar ---------------- */
 QFrame#TopBar {
     background: @surface;
     border-bottom: 1px solid @border;
+    border-top-left-radius: 9px;
+    border-top-right-radius: 9px;
 }
 QLabel#AppTitle {
     font-size: 17px;
@@ -220,10 +227,6 @@ QLabel#VersionChip {
     padding: 0px 9px;
     font-size: 11px;
     font-weight: 600;
-}
-QLabel#TopHint {
-    color: @text_muted;
-    font-size: 12px;
 }
 QPushButton#LinkButton {
     background: transparent;
@@ -1287,6 +1290,9 @@ def _native_platform() -> str:
 def _apply_native_titlebar(window: QWidget, mode: str) -> None:
     """Match the native window frame color to the in-app theme background."""
     if not window.isWindow():
+        return
+    # 无边框自绘标题栏窗口（主窗口）没有系统标题栏，无需着色
+    if window.windowFlags() & Qt.WindowType.FramelessWindowHint:
         return
     platform = _native_platform()
     if platform not in ("cocoa", "windows"):

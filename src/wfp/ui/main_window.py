@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
@@ -48,7 +48,13 @@ from .theme import (
     render_svg_pixmap,
     tokens_for,
 )
-from .widgets import CardFrame, ElidedLabel, PlaceholderListWidget
+from .widgets import (
+    CardFrame,
+    ElidedLabel,
+    PlaceholderListWidget,
+    WindowControls,
+    WindowRoot,
+)
 from .worker import FormatWorker
 
 
@@ -59,9 +65,10 @@ class MainWindow(QMainWindow):
         self.worker: Optional[FormatWorker] = None
         self.setWindowTitle(f"{APP_TITLE} v{__version__}")
         self.setWindowIcon(QIcon(asset_path("app_icon.png")))
-        # The main window header is the top bar (surface), so its native
-        # titlebar uses the same surface color for a seamless header.
-        self.setProperty("wfpTitlebarBg", "surface")
+        # 自绘标题栏：隐藏系统自带标题栏与红黄绿按钮（无边框 + 透明背景），
+        # 由顶栏自绘红黄绿窗口控制按钮并在最右侧放设置按钮，macOS / Windows 外观一致。
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
         self.installed_fonts = self._load_installed_fonts()
         self.font_resolver = FontResolver(self.installed_fonts)
@@ -103,16 +110,17 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
-        central = QWidget(self)
+        central = WindowRoot(self)
         central.setObjectName("AppRoot")
         root = QVBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
+        root.setContentsMargins(1, 1, 1, 1)
         root.setSpacing(0)
         root.addWidget(self._build_top_bar())
 
         body = QWidget(central)
+        self.body = body
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(14, 12, 14, 14)
+        body_layout.setContentsMargins(13, 12, 13, 13)
         body_layout.setSpacing(0)
         self.splitter = QSplitter(Qt.Orientation.Horizontal, body)
         self.splitter.setChildrenCollapsible(False)
@@ -124,22 +132,32 @@ class MainWindow(QMainWindow):
         body_layout.addWidget(self.splitter)
         root.addWidget(body, 1)
         self.setCentralWidget(central)
+        body.installEventFilter(self)
         QTimer.singleShot(0, self._apply_splitter_defaults)
 
     def _build_top_bar(self) -> QFrame:
         bar = QFrame(self)
         bar.setObjectName("TopBar")
-        bar.setFixedHeight(58)
+        bar.setFixedHeight(50)
+        self.top_bar = bar
         layout = QHBoxLayout(bar)
-        layout.setContentsMargins(18, 0, 14, 0)
+        layout.setContentsMargins(16, 0, 12, 0)
         layout.setSpacing(10)
+
+        # 自绘红黄绿窗口按钮（替代系统标题栏），点击功能与系统按钮一致
+        self.window_controls = WindowControls(bar)
+        self.window_controls.close_btn.clicked.connect(self.close)
+        self.window_controls.min_btn.clicked.connect(self.showMinimized)
+        self.window_controls.zoom_btn.clicked.connect(self._toggle_maximized)
+        layout.addWidget(self.window_controls, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addSpacing(4)
 
         icon_label = QLabel(bar)
         icon_label.setObjectName("AppLogo")
-        icon_label.setFixedSize(30, 30)
+        icon_label.setFixedSize(28, 28)
         icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         dpr = float(self.devicePixelRatioF() or 1.0)
-        icon_label.setPixmap(render_svg_pixmap("app_icon.svg", 30, 30, dpr))
+        icon_label.setPixmap(render_svg_pixmap("app_icon.svg", 28, 28, dpr))
         layout.addWidget(icon_label)
 
         title = QLabel(APP_TITLE, bar)
@@ -154,11 +172,7 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
 
-        hint = QLabel("本地离线处理 · 源文件只读保护", bar)
-        hint.setObjectName("TopHint")
-        layout.addWidget(hint)
-        layout.addSpacing(8)
-
+        # 设置按钮固定在最右边
         self.settings_btn = QPushButton(bar)
         self.settings_btn.setObjectName("IconButton")
         self.settings_btn.setFixedSize(36, 36)
@@ -170,7 +184,106 @@ class MainWindow(QMainWindow):
         self.settings_btn.clicked.connect(self._open_settings)
         self._refresh_settings_icon()
         layout.addWidget(self.settings_btn)
+        bar.installEventFilter(self)
         return bar
+
+    # 无边框窗口：拖动边缘调整大小
+    _RESIZE_MARGIN = 6
+
+    @staticmethod
+    def _cursor_shape_for(edges):
+        if edges is None:
+            return None
+        left = bool(edges & Qt.Edge.LeftEdge)
+        right = bool(edges & Qt.Edge.RightEdge)
+        top = bool(edges & Qt.Edge.TopEdge)
+        bottom = bool(edges & Qt.Edge.BottomEdge)
+        if (left and top) or (right and bottom):
+            return Qt.CursorShape.SizeFDiagCursor
+        if (right and top) or (left and bottom):
+            return Qt.CursorShape.SizeBDiagCursor
+        if left or right:
+            return Qt.CursorShape.SizeHorCursor
+        if top or bottom:
+            return Qt.CursorShape.SizeVerCursor
+        return None
+
+    def _edges_at(self, pos):
+        """返回窗口坐标 ``pos`` 命中的可缩放边缘（None 表示不在边缘）。"""
+        if self.isMaximized() or self.isFullScreen():
+            return None
+        rect = self.rect()
+        margin = self._RESIZE_MARGIN
+        edges = Qt.Edge(0)
+        hit = False
+        if pos.x() <= margin:
+            edges |= Qt.Edge.LeftEdge
+            hit = True
+        elif pos.x() >= rect.width() - margin:
+            edges |= Qt.Edge.RightEdge
+            hit = True
+        if pos.y() <= margin:
+            edges |= Qt.Edge.TopEdge
+            hit = True
+        elif pos.y() >= rect.height() - margin:
+            edges |= Qt.Edge.BottomEdge
+            hit = True
+        return edges if hit else None
+
+    def _apply_resize_cursor(self, widget, edges) -> None:
+        shape = self._cursor_shape_for(edges)
+        previous = getattr(self, "_resize_cursor_widget", None)
+        if shape is None:
+            if previous is not None:
+                previous.unsetCursor()
+                self._resize_cursor_widget = None
+            return
+        if previous is not None and previous is not widget:
+            previous.unsetCursor()
+        widget.setCursor(shape)
+        self._resize_cursor_widget = widget
+
+    def eventFilter(self, obj, event):  # noqa: N802
+        """自绘标题栏交互：拖动顶栏空白处移动窗口、双击最大化/还原、拖动边缘缩放。"""
+        etype = event.type()
+        if isinstance(obj, QWidget) and obj.window() is self and etype in (
+            QEvent.Type.MouseMove,
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonDblClick,
+            QEvent.Type.Leave,
+        ):
+            on_top_bar = obj is getattr(self, "top_bar", None)
+            on_body = obj is getattr(self, "body", None)
+            if etype == QEvent.Type.Leave:
+                if obj is getattr(self, "_resize_cursor_widget", None):
+                    self._apply_resize_cursor(obj, None)
+                return False
+            pos = obj.mapTo(self, event.position().toPoint())
+            edges = self._edges_at(pos) if (on_top_bar or on_body) else None
+            if etype == QEvent.Type.MouseMove:
+                if on_top_bar or on_body:
+                    self._apply_resize_cursor(obj, edges)
+                return False
+            if etype == QEvent.Type.MouseButtonPress and (
+                event.button() == Qt.MouseButton.LeftButton
+            ):
+                handle = self.windowHandle()
+                if edges is not None and handle is not None:
+                    handle.startSystemResize(edges)
+                    return True
+                if on_top_bar and handle is not None:
+                    handle.startSystemMove()
+                    return True
+            if etype == QEvent.Type.MouseButtonDblClick and on_top_bar:
+                self._toggle_maximized()
+                return True
+        return super().eventFilter(obj, event)
+
+    def _toggle_maximized(self) -> None:
+        if self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showMaximized()
 
     def _build_left_panel(self) -> QWidget:
         left = QWidget(self)
