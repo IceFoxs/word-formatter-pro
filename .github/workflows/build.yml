@@ -62,7 +62,7 @@ jobs:
 
       - name: Build Windows app, CLI, portable zip and installer
         if: runner.os == 'Windows'
-        run: ./packaging/windows/build_windows.ps1
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build_windows.ps1
 
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
