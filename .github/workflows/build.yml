@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  release:
+    types: [published]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -154,11 +156,17 @@ jobs:
       - name: List release assets
         run: ls -lh release-assets
 
-      - name: Upload assets to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.release_tag.outputs.tag }}
-          files: release-assets/*
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          prerelease: ${{ contains(steps.release_tag.outputs.tag, '-') }}
+      - name: Upload assets to existing or new GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release_tag.outputs.tag }}
+        run: |
+          # 已有 Release（例如在 Releases 页面发布）时只上传产物、不改动已有说明；
+          # 仅有标签还没有 Release 时自动创建（带自动生成的 Release Notes）。
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            PRERELEASE=""
+            if [[ "$TAG" == *-* ]]; then PRERELEASE="--prerelease"; fi
+            gh release create "$TAG" --title "$TAG" --generate-notes $PRERELEASE
+          fi
+          gh release upload "$TAG" release-assets/* --clobber
+          gh release view "$TAG" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
