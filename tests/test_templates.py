@@ -45,6 +45,11 @@ class TestConfigLocations:
     def test_downloads_dir_detection(self, monkeypatch, tmp_path):
         import sys
 
+        if sys.platform == "win32":
+            # Windows 使用系统“下载”Known Folder，不走 XDG 配置
+            assert config_store._xdg_downloads_dir(tmp_path) is None
+            assert config_store.user_downloads_dir() == config_store.user_home_dir() / "Downloads"
+            return
         if sys.platform == "darwin":
             assert config_store.user_downloads_dir() == config_store.user_home_dir() / "Downloads"
         xdg_config = tmp_path / "xdg"

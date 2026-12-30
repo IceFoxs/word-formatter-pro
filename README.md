@@ -60,6 +60,7 @@ word-formatter-pro/
 ├─ tests/                       # 133 项测试：规则/端到端/OOXML/结构/配置/模板/主题/输出目录/CLI/GUI（离屏）
 ├─ tools/
 │  ├─ make_icons.py             # 生成 png/ico/icns 图标资源
+│  ├─ set_version.py            # 按发布版本号同步 version.py / pyproject / Windows 版本资源 / Inno / README
 │  └─ screenshot_ui.py          # 离屏渲染界面截图（开发自检）
 └─ packaging/
    ├─ pyinstaller/              # wfp_gui.spec、wfp_cli.spec
@@ -122,6 +123,26 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 
 ## 打包发布
 
+### 版本号管理
+
+版本号的唯一来源是 `src/wfp/version.py` 的 `__version__`。发布新版本时只需执行一次：
+
+```bash
+python tools/set_version.py 3.0.1        # 也可写 v3.0.1
+python tools/set_version.py --check      # 校验所有派生位置是否与 version.py 一致（CI 用）
+python tools/set_version.py --show       # 打印当前版本号
+```
+
+工具会自动同步以下位置，构建产物（窗口标题/版本胶囊、`wfp-cli --version`、macOS Info.plist 与 DMG 文件名、Windows 文件属性与文件名、Inno Setup 安装包版本与 Setup 文件名）都从这些位置取值：
+
+- `src/wfp/version.py`：`__version__`（如 `3.0.1`，支持 `3.1.0-rc.1` 预发布后缀）
+- `pyproject.toml`：`version`（PEP 440，如 `3.1.0rc1`）
+- `packaging/windows/version_info.txt`：Windows 文件版本资源（数值四元组 + 版本字符串）
+- `packaging/windows/installer.iss`：Inno Setup `MyAppVersion`（纯数值 `X.Y.Z`）
+- `README.md`：文档中已有的版本号字样
+
+CI 在推送 `v*` 标签（如 `git tag v3.0.1 && git push origin v3.0.1`）或手动运行 `workflow_dispatch` 并填写 `version` 时，会自动执行 `python tools/set_version.py <版本号>` 后再构建，无需手动改文件；普通分支/PR 构建则执行 `--check` 校验版本号是否保持一致。
+
 ### macOS（在 macOS 上执行）
 
 ```bash
@@ -162,7 +183,8 @@ dist/wfp-cli format sample.txt -o out/
 
 CI 工作流见 `.github/workflows/build.yml`：
 
-- 触发：推送到 `main`、Pull Request、手动 `workflow_dispatch`、以及推送 `v*` 标签。
+- 触发：推送到 `main`、Pull Request、手动 `workflow_dispatch`（可填版本号）、以及推送 `v*` 标签。
+- 版本号：推送 `v*` 标签（如 `v3.0.1`）时自动取标签中的版本号并写入 `version.py` / `pyproject.toml` / Windows 版本资源 / Inno Setup / README；普通构建校验版本号一致性。
 - 矩阵：`macos-15`（Apple Silicon）、`macos-15-intel`（Intel）、`windows-latest`（x64）。
 - 每个平台依次执行：安装依赖 → 跑全量测试（离屏 Qt）→ 构建安装包（macOS：`.app` / `wfp-cli` / `.dmg`；Windows：`WordFormatterPro.exe` / `wfp-cli.exe` / 便携 zip / Inno Setup 安装包）→ 成品冒烟测试（CLI 排版 + 打包 App 自检输出 `OK`）→ 上传构建产物（Actions Artifacts）。
 - Windows 构建自动通过 Chocolatey 安装 Inno Setup；简体中文安装界面语言包随仓库提供（`packaging/windows/ChineseSimplified.isl`）。

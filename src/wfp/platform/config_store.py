@@ -167,7 +167,9 @@ def _windows_downloads_dir() -> Optional[Path]:
 
 
 def _xdg_downloads_dir(home: Path) -> Optional[Path]:
-    """Resolve the XDG Downloads directory on Linux."""
+    """Resolve the XDG Downloads directory on Linux (not applicable on Windows)."""
+    if os.name == "nt":
+        return None
     try:
         env_dir = (os.environ.get("XDG_DOWNLOAD_DIR") or "").strip()
         if env_dir:
