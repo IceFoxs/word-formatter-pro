@@ -188,7 +188,7 @@ CI 工作流见 `.github/workflows/build.yml`：
 - 矩阵：`macos-15`（Apple Silicon）、`macos-15-intel`（Intel）、`windows-latest`（x64）。
 - 每个平台依次执行：安装依赖 → 跑全量测试（离屏 Qt）→ 构建安装包（macOS：`.app` / `wfp-cli` / `.dmg`；Windows：`WordFormatterPro.exe` / `wfp-cli.exe` / 便携 zip / Inno Setup 安装包）→ 成品冒烟测试（CLI 排版 + 打包 App 自检输出 `OK`）→ 上传构建产物（Actions Artifacts）。
 - Windows 构建自动通过 Chocolatey 安装 Inno Setup；简体中文安装界面语言包随仓库提供（`packaging/windows/ChineseSimplified.isl`）。
-- 发布 Release 或推送 `v*` 标签时，自动把三个平台的安装包上传到对应的 GitHub Release（已有 Release 只追加/覆盖产物文件、不改已有说明；仅有标签时自动创建 Release 并生成 Release Notes）；手动运行 `workflow_dispatch` 并填写 `version` 也会把产物上传到对应 `v<version>` 的 Release。
+- 发布 Release 或推送 `v*` 标签时，**每个平台构建并冒烟通过后立即上传本平台安装包到对应的 GitHub Release**（不等待其他平台完成；已有 Release 只追加/覆盖产物文件、不改已有说明；仅有标签时自动创建 Release 并生成 Release Notes）；手动运行 `workflow_dispatch` 并填写 `version` 也会把产物上传到对应 `v<version>` 的 Release。
 
 ## 与原版 v2.7.6 的差异
 

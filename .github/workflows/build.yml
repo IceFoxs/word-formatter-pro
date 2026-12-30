@@ -20,7 +20,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
-  contents: read
+  contents: write
 
 env:
   PYTHONUTF8: "1"
@@ -53,20 +53,28 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Sync version from release tag or input
+        id: version_info
         shell: bash
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           VERSION=""
+          RELEASE_TAG=""
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
+            RELEASE_TAG="${GITHUB_REF_NAME}"
           elif [[ -n "${INPUT_VERSION}" ]]; then
             VERSION="${INPUT_VERSION}"
+            RELEASE_TAG="v${INPUT_VERSION}"
           fi
           if [[ -n "${VERSION}" ]]; then
             python tools/set_version.py "${VERSION}"
           else
             python tools/set_version.py --check
+          fi
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          if [[ -n "${RELEASE_TAG}" ]]; then
+            echo "Build artifacts will be uploaded to GitHub Release ${RELEASE_TAG}" >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Install dependencies
@@ -116,7 +124,7 @@ jobs:
           if (-not (Get-ChildItem dist -Filter "*-portable.zip")) { throw "portable zip was not generated" }
           Get-ChildItem dist | Select-Object Name, Length
 
-      - name: Upload installers
+      - name: Upload installers as workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: WordFormatterPro-${{ matrix.artifact }}
@@ -126,47 +134,52 @@ jobs:
             dist/*Setup*.exe
           if-no-files-found: error
 
-  release:
-    name: Upload installers to GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.version != '')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: release-assets
-          merge-multiple: true
-
-      - name: Resolve target release tag
-        id: release_tag
+      # 每个平台构建 + 冒烟通过后立即上传本平台产物到对应 Release，不等待其他平台。
+      - name: Upload macOS DMG to GitHub Release
+        if: runner.os == 'macOS' && steps.version_info.outputs.release_tag != ''
         shell: bash
         env:
-          INPUT_VERSION: ${{ inputs.version }}
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          else
-            TAG="v${INPUT_VERSION}"
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "Target release tag: ${TAG}"
-
-      - name: List release assets
-        run: ls -lh release-assets
-
-      - name: Upload assets to existing or new GitHub Release
-        env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release_tag.outputs.tag }}
+          TAG: ${{ steps.version_info.outputs.release_tag }}
         run: |
-          # 已有 Release（例如在 Releases 页面发布）时只上传产物、不改动已有说明；
-          # 仅有标签还没有 Release 时自动创建（带自动生成的 Release Notes）。
+          # 已有 Release 只追加/覆盖产物，不改已有说明；仅有标签时自动创建 Release。
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             PRERELEASE=""
             if [[ "$TAG" == *-* ]]; then PRERELEASE="--prerelease"; fi
-            gh release create "$TAG" --title "$TAG" --generate-notes $PRERELEASE
+            gh release create "$TAG" --title "$TAG" --generate-notes $PRERELEASE >/dev/null 2>&1 || true
           fi
-          gh release upload "$TAG" release-assets/* --clobber
+          # 多个平台的构建任务可能同时创建同一个 Release，等待其可用后再上传。
+          for _ in 1 2 3 4 5; do
+            if gh release view "$TAG" >/dev/null 2>&1; then break; fi
+            sleep 2
+          done
+          gh release view "$TAG" >/dev/null 2>&1 || { echo "Release $TAG is not available" >&2; exit 1; }
+          gh release upload "$TAG" dist/*.dmg --clobber
           gh release view "$TAG" --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
+
+      - name: Upload Windows installers to GitHub Release
+        if: runner.os == 'Windows' && steps.version_info.outputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version_info.outputs.release_tag }}
+        run: |
+          $files = (@(Get-ChildItem dist -Filter "*Setup*.exe") + @(Get-ChildItem dist -Filter "*-portable.zip")) | ForEach-Object { $_.FullName }
+          if (-not $files) { throw "no Windows installers found to upload" }
+          # 已有 Release 只追加/覆盖产物，不改已有说明；仅有标签时自动创建 Release。
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) {
+            $pre = @()
+            if ($env:TAG -like "*-*") { $pre = @("--prerelease") }
+            gh release create $env:TAG --title $env:TAG --generate-notes @pre 2>$null
+          }
+          # 多个平台的构建任务可能同时创建同一个 Release，等待其可用后再上传。
+          for ($i = 0; $i -lt 5; $i++) {
+            gh release view $env:TAG *> $null
+            if ($LASTEXITCODE -eq 0) { break }
+            Start-Sleep -Seconds 2
+          }
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -ne 0) { throw "Release $env:TAG is not available" }
+          gh release upload $env:TAG @files --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
+          gh release view $env:TAG --json tagName,assets --jq '{tag: .tagName, assets: [.assets[].name]}'
