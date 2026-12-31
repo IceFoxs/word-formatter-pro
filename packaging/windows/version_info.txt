@@ -1,8 +1,8 @@
 # UTF-8
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(3, 0, 0, 0),
-    prodvers=(3, 0, 0, 0),
+    filevers=(1, 0, 3, 0),
+    prodvers=(1, 0, 3, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -18,12 +18,12 @@ VSVersionInfo(
           [
             StringStruct('CompanyName', 'Word Formatter Pro'),
             StringStruct('FileDescription', 'Word Formatter Pro - Document Auto Formatter'),
-            StringStruct('FileVersion', '3.0.0'),
+            StringStruct('FileVersion', '1.0.3'),
             StringStruct('InternalName', 'WordFormatterPro'),
             StringStruct('LegalCopyright', 'Copyright (C) 2026 Word Formatter Pro'),
             StringStruct('OriginalFilename', 'WordFormatterPro.exe'),
             StringStruct('ProductName', 'Word Formatter Pro'),
-            StringStruct('ProductVersion', '3.0.0')
+            StringStruct('ProductVersion', '1.0.3')
           ]
         )
       ]

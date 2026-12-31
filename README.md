@@ -23,13 +23,13 @@ Word 文档智能排版工具 —— 基于 **Python 3.12+ + python-docx + PySid
 - 顶部标题栏 + 双栏布局：左侧文件/文本输入、开始排版、进度与深色调试日志；右侧可滚动的参数设置面板（六个分区 + `?` 规则说明）
 - 浅色现代风格：白色卡片、圆角输入框、渐变主按钮、自定义复选框/滚动条、应用图标
 - 支持文件与文件夹拖拽；参数修改后自动保存到用户配置目录（无需另存为），底部提供“恢复内置默认”
-- **可折叠参数分区**：页面设置 / 标题样式 / 正文与层级 / 表格内容 / 其他元素 / 通用开关，点击分区标题即可折叠展开，`?` 规则徽标仍可单独点击
-- **自绘标题栏**：主窗口隐藏系统自带标题栏（无边框圆角窗口），顶栏左侧自绘红黄绿窗口按钮（关闭/最小化/缩放，悬停显示符号），顶栏空白处可拖动窗口、双击最大化/还原、拖动窗口边缘缩放；最右侧为设置图标按钮，macOS 与 Windows 表现一致
+- **可折叠参数分区**：页面设置 / 标题样式 / 正文与层级 / 表格内容 / 其他元素 / 通用开关，点击分区标题即可折叠展开，`?` 规则徽标仍可单独点击；「参数设置」标题行最右侧提供一键全部折叠/展开的图标按钮；底部自动保存路径提示与「恢复内置默认」固定在面板底部，不随参数滚动
+- **分平台标题栏**：macOS 保留系统原生标题栏与左上角红黄绿按钮（原生 hover 与按压行为），标题文字隐藏、标题栏与顶栏融为一体；Windows / Linux 使用无边框窗口，右上角自绘 Windows 风格窗口按钮（最小化、最大化/还原、关闭，悬停灰色、关闭悬停红色），顶栏空白处可拖动窗口、双击最大化/还原、拖动窗口边缘缩放。顶栏右侧为「主题切换图标 → 设置齿轮」
 - **配置模板**：右侧“配置模板”栏选择模板一键套用；选中模板后修改参数并点击“保存模板”即可更新该模板；未选模板时按钮为“新建模板”。模板默认存于 `~/hs-words/template/` 目录（Windows：`C:\Users\<用户名>\hs-words\template\`）
 - **设置页面**：右上角齿轮图标打开左侧导航 + 右侧设置卡片布局（含“搜索设置项”过滤）——「常规」（外观主题、输出目录、使用说明、重置界面布局）、「配置模板」（左侧模板列表 + 右侧完整参数编辑区，可修改所选模板的全部 48 项参数后“保存模板”/“应用此模板”，支持另存为新模板、重命名、删除）、「模板与迁移」（默认模板目录 `~/hs-words/template`、自定义目录、恢复默认、打开目录、迁移已有配置）、「更新管理」（自动检查/自动下载开关、立即检查、后台下载与进度、更新日志折叠展开与分页加载）、「关于」（版本、平台、构建信息、许可）
 - **版本更新**：更新源为 GitHub Releases——检查时优先调用 GitHub API，遇到限流（HTTP 403）或接口不可达时自动回退到 Release 页面 / Atom 源获取版本号、更新日志与安装包下载链接，直接从 `github.com/.../releases/download/...` 下载。发现新版本后确认即可在后台下载并自动安装（macOS 挂载 DMG 替换应用并重启，Windows 静默运行安装程序后自动重启），主界面不阻塞；支持启动 5 秒后及每小时自动检查、发现新版本自动后台下载（均可关闭）
 - **输出目录**：默认保存到当前平台的下载目录（macOS/Linux：`~/Downloads`，Windows：系统“下载”Known Folder，Linux 支持 XDG 配置），可在「设置 → 常规 → 输出目录」更改/恢复默认/打开（写入 `ui.json`）；主界面「输出目录」栏可临时更改本次运行的输出目录（显示“（临时）”）。点击“开始排版”后文件直接输出到该目录，不再弹出文件/文件夹选择框；批量文件输出为 `<原文件名>_formatted.docx`，文本模式输出为 `formatted_document.docx`，目标已存在时自动追加数字后缀（`_1`、`_2`…），不覆盖已有文件（CLI 同样生效）
-- **主题切换与原生标题栏**：浅色/深色共用同一份调色板驱动样式，切换时只替换调色板并轻量刷新，无需重建整窗样式表；macOS / Windows 原生标题栏随主题同步深浅；下拉选择框弹出列表随主题样式，且不响应滚轮误改（滚轮继续滚动页面）
+- **主题切换与原生标题栏**：点击顶栏设置齿轮左侧的月亮/太阳图标即可一键切换浅色/深色；浅色/深色共用同一份调色板驱动样式，切换时只替换调色板并轻量刷新，无需重建整窗样式表；macOS / Windows 原生标题栏随主题同步深浅；下拉选择框弹出列表随主题样式，且不响应滚轮误改（滚轮继续滚动页面）
 - **配置迁移**：支持从已有配置目录（`config.json` / `templates.json`）及默认模板目录迁移到当前目录，不覆盖已有文件
 
 ## 工程结构
@@ -38,7 +38,7 @@ Word 文档智能排版工具 —— 基于 **Python 3.12+ + python-docx + PySid
 word-formatter-pro/
 ├─ pyproject.toml
 ├─ src/wfp/
-│  ├─ version.py                # 单一版本来源 (3.0.0)
+│  ├─ version.py                # 单一版本来源 (1.0.3)
 │  ├─ config.py                 # 48 键配置 Schema、默认值、字号表、预设字体
 │  ├─ cli.py                    # 命令行：wfp format ... / wfp gui
 │  ├─ engine/
@@ -157,7 +157,7 @@ bash packaging/macos/build_macos.sh
 
 - `dist/WordFormatterPro.app`（`LSMinimumSystemVersion 11.0`，含图标与 Info.plist）
 - `dist/wfp-cli`（独立命令行可执行文件）
-- `dist/WordFormatterPro-3.0.0-macOS-<arch>.dmg`（含 Applications 快捷方式）
+- `dist/WordFormatterPro-1.0.3-macOS-<arch>.dmg`（含 Applications 快捷方式）
 - 默认做 ad-hoc 签名；设置 `SIGN_IDENTITY="Developer ID Application: ..."` 后使用 hardened runtime 签名，再设置 `NOTARY_PROFILE="<keychain profile>"` 可自动 `notarytool submit` + `stapler staple`。
 
 ### Windows（在 Windows 10/11 x64 上执行）
@@ -171,8 +171,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1
 
 - `dist\WordFormatterPro\WordFormatterPro.exe`（onedir，含图标与版本资源，启动快、便于签名）
 - `dist\wfp-cli.exe`（命令行）
-- `dist\WordFormatterPro-3.0.0-win64-portable.zip`（绿色便携版）
-- `dist\WordFormatterPro-Setup-3.0.0-win64.exe`（Inno Setup 安装包，需本机安装 Inno Setup 6；脚本会自动探测 `ISCC.exe`）
+- `dist\WordFormatterPro-1.0.3-win64-portable.zip`（绿色便携版）
+- `dist\WordFormatterPro-Setup-1.0.3-win64.exe`（Inno Setup 安装包，需本机安装 Inno Setup 6；脚本会自动探测 `ISCC.exe`）
 
 ### 冒烟验证
 

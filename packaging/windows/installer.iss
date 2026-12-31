@@ -1,6 +1,6 @@
 ; Inno Setup script for Word Formatter Pro (Windows x64)
 #define MyAppName "Word Formatter Pro"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "1.0.3"
 #define MyAppPublisher "Word Formatter Pro"
 #define MyAppExeName "WordFormatterPro.exe"
 #define MyAppCliName "wfp-cli.exe"

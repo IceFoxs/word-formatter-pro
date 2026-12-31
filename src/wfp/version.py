@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import List
 
-__version__ = "3.0.0"
+__version__ = "1.0.3"
 
 APP_NAME = "Word Formatter Pro"
 APP_TITLE = "Word文档智能排版工具"

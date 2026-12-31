@@ -309,100 +309,6 @@ class ToggleSwitch(QAbstractButton):
         painter.end()
 
 
-class TrafficLightButton(QAbstractButton):
-    """自绘的红黄绿窗口控制圆点（关闭 / 最小化 / 缩放），不依赖系统标题栏。"""
-
-    # kind -> (常态色, 按下色)
-    COLORS = {
-        "close": ("#FF5F57", "#E0443E"),
-        "minimize": ("#FEBC2E", "#DEA123"),
-        "zoom": ("#28C840", "#1FAD33"),
-    }
-    # 悬停时圆点内显示的深色符号颜色
-    GLYPH_COLORS = {
-        "close": "#5A0E0A",
-        "minimize": "#5C3C00",
-        "zoom": "#0B3A10",
-    }
-    INACTIVE_COLOR = "#D2D5DB"
-    LABELS = {"close": "关闭", "minimize": "最小化", "zoom": "缩放"}
-
-    def __init__(self, kind: str, parent: Optional[QWidget] = None):
-        super().__init__(parent)
-        self.kind = kind
-        self.setFixedSize(14, 14)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        label = self.LABELS.get(kind, kind)
-        self.setToolTip(label)
-        self.setAccessibleName(label)
-        self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-
-    def _is_active(self) -> bool:
-        window = self.window()
-        # 未显示（如离屏测试）或窗口处于激活状态时按激活态着色
-        return window is None or not window.isVisible() or window.isActiveWindow()
-
-    def _circle_color(self) -> QColor:
-        if not self.isEnabled() or not self._is_active():
-            return QColor(self.INACTIVE_COLOR)
-        base, pressed = self.COLORS.get(self.kind, ("#9AA4B2", "#7A8696"))
-        return QColor(pressed if self.isDown() else base)
-
-    def _draw_glyph(self, painter: QPainter) -> None:
-        color = QColor(self.GLYPH_COLORS.get(self.kind, "#333333"))
-        cx = cy = self.width() / 2.0
-        if self.kind == "zoom":
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(color)
-            painter.drawPolygon(
-                QPolygonF(
-                    [
-                        QPointF(cx - 3.2, cy - 0.9),
-                        QPointF(cx - 3.2, cy - 3.2),
-                        QPointF(cx - 0.9, cy - 3.2),
-                    ]
-                )
-            )
-            painter.drawPolygon(
-                QPolygonF(
-                    [
-                        QPointF(cx + 3.2, cy + 0.9),
-                        QPointF(cx + 3.2, cy + 3.2),
-                        QPointF(cx + 0.9, cy + 3.2),
-                    ]
-                )
-            )
-            return
-        pen = QPen(color)
-        pen.setWidthF(1.5)
-        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        if self.kind == "close":
-            painter.drawLine(QPointF(cx - 2.7, cy - 2.7), QPointF(cx + 2.7, cy + 2.7))
-            painter.drawLine(QPointF(cx - 2.7, cy + 2.7), QPointF(cx + 2.7, cy - 2.7))
-        else:  # minimize
-            painter.drawLine(QPointF(cx - 2.9, cy), QPointF(cx + 2.9, cy))
-
-    def paintEvent(self, event):  # noqa: N802 (Qt naming)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(self._circle_color())
-        painter.drawEllipse(QRectF(1.0, 1.0, 12.0, 12.0))
-        if (self.underMouse() or self.isDown()) and self.isEnabled() and self._is_active():
-            self._draw_glyph(painter)
-        painter.end()
-
-    def enterEvent(self, event):  # noqa: N802 (Qt naming)
-        self.update()
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):  # noqa: N802 (Qt naming)
-        self.update()
-        super().leaveEvent(event)
-
-
 class WindowRoot(QWidget):
     """无边框圆角窗口的根容器：按当前主题自绘圆角背景与 1px 边框。
 
@@ -427,17 +333,111 @@ class WindowRoot(QWidget):
         painter.end()
 
 
-class WindowControls(QWidget):
-    """标题栏左侧的一组窗口控制按钮：关闭（红）、最小化（黄）、缩放（绿）。"""
+class WinWindowButton(QAbstractButton):
+    """Windows 风格窗口控制按钮（最小化 / 最大化·还原 / 关闭）。"""
+
+    WIDTH = 46
+    HEIGHT = 32
+    TOOLTIPS = {"minimize": "最小化", "maximize": "最大化", "close": "关闭"}
+
+    def __init__(self, kind: str, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.kind = kind
+        self._maximized = False
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        tip = self.TOOLTIPS.get(kind, kind)
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+
+    def set_maximized(self, maximized: bool) -> None:
+        if self.kind != "maximize":
+            return
+        self._maximized = bool(maximized)
+        tip = "还原" if self._maximized else "最大化"
+        self.setToolTip(tip)
+        self.setAccessibleName(tip)
+        self.update()
+
+    def _palette_colors(self):
+        from .theme import current_theme_mode
+
+        dark = current_theme_mode() == "dark"
+        fg = "#E5E7EB" if dark else "#1F2937"
+        hover_bg = "#2E3340" if dark else "#E5E7EB"
+        press_bg = "#3B4252" if dark else "#D4D8E0"
+        return fg, hover_bg, press_bg
+
+    def _fill_color(self) -> Optional[QColor]:
+        _fg, hover_bg, press_bg = self._palette_colors()
+        if self.kind == "close" and (self.underMouse() or self.isDown()):
+            return QColor("#B10E1E") if self.isDown() else QColor("#E81123")
+        if self.isDown():
+            return QColor(press_bg)
+        if self.underMouse():
+            return QColor(hover_bg)
+        return None
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        fill = self._fill_color()
+        if fill is not None:
+            painter.fillRect(self.rect(), fill)
+
+        fg, _hover_bg, _press_bg = self._palette_colors()
+        hovered = self.underMouse() or self.isDown()
+        glyph = QColor("#FFFFFF") if (self.kind == "close" and hovered) else QColor(fg)
+        pen = QPen(glyph)
+        pen.setWidthF(1.2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        cx, cy = self.width() / 2.0, self.height() / 2.0
+        if self.kind == "minimize":
+            painter.drawLine(QPointF(cx - 5.0, cy), QPointF(cx + 5.0, cy))
+        elif self.kind == "maximize":
+            if self._maximized:
+                # 还原图标：后方框可见折线（左上→右上→右下）+ 前方框完整矩形
+                back_poly = QPolygonF(
+                    [
+                        QPointF(cx - 1.5, cy - 1.5),
+                        QPointF(cx - 1.5, cy - 5.0),
+                        QPointF(cx + 5.0, cy - 5.0),
+                        QPointF(cx + 5.0, cy + 1.5),
+                    ]
+                )
+                painter.drawPolyline(back_poly)
+                painter.drawRect(QRectF(cx - 5.0, cy - 1.5, 6.5, 6.5))
+            else:
+                painter.drawRect(QRectF(cx - 4.5, cy - 4.5, 9.0, 9.0))
+        else:  # close
+            painter.drawLine(QPointF(cx - 4.5, cy - 4.5), QPointF(cx + 4.5, cy + 4.5))
+            painter.drawLine(QPointF(cx - 4.5, cy + 4.5), QPointF(cx + 4.5, cy - 4.5))
+        painter.end()
+
+
+class WinWindowControls(QWidget):
+    """Windows 风格窗口控制按钮组：最小化、最大化/还原、关闭，位于顶栏最右侧。"""
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-        self.close_btn = TrafficLightButton("close", self)
-        self.min_btn = TrafficLightButton("minimize", self)
-        self.zoom_btn = TrafficLightButton("zoom", self)
-        for button in (self.close_btn, self.min_btn, self.zoom_btn):
+        layout.setSpacing(0)
+        self.min_btn = WinWindowButton("minimize", self)
+        self.max_btn = WinWindowButton("maximize", self)
+        self.close_btn = WinWindowButton("close", self)
+        for button in (self.min_btn, self.max_btn, self.close_btn):
             layout.addWidget(button)
-        self.setFixedHeight(14)
+        self.setFixedSize(WinWindowButton.WIDTH * 3, WinWindowButton.HEIGHT)
+
+    def set_maximized(self, maximized: bool) -> None:
+        self.max_btn.set_maximized(maximized)
+
+    def refresh_theme(self) -> None:
+        for button in (self.min_btn, self.max_btn, self.close_btn):
+            button.update()

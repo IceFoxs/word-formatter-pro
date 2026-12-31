@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "word-formatter-pro"
-version = "3.0.0"
+version = "1.0.3"
 description = "Cross-platform Word document auto formatter (Chinese official document style), rebuilt with Python + PySide6"
 readme = "README.md"
 license = "MIT"

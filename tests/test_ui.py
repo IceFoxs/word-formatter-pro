@@ -434,10 +434,11 @@ class TestSvgLogo:
 
         logo = window.findChild(QLabel, "AppLogo")
         assert logo is not None
-        assert logo.size().width() == 28 and logo.size().height() == 28
+        expected = 20 if window._use_native_titlebar else 28
+        assert logo.size().width() == expected and logo.size().height() == expected
         pix = logo.pixmap()
         assert pix is not None and not pix.isNull()
-        assert pix.width() >= 28 and pix.height() >= 28
+        assert pix.width() >= expected and pix.height() >= expected
 
     def test_settings_button_uses_tinted_svg_gear(self, window):
         from wfp.ui.theme import asset_path, render_svg_pixmap
@@ -706,14 +707,17 @@ class TestThemeSwitching:
         assert __import__("json").loads(prefs.read_text(encoding="utf-8"))["theme"] == "light"
         dialog.close()
 
-    def test_top_bar_only_keeps_settings_entry(self, window, monkeypatch):
+    def test_top_bar_keeps_settings_and_theme_entries(self, window, monkeypatch):
         from PySide6.QtWidgets import QPushButton
 
         texts = [b.text() for b in window.findChildren(QPushButton)]
         assert "设置" not in texts  # settings is now an icon-only button
         assert "使用说明" not in texts
         assert "重置布局" not in texts
-        assert not hasattr(window, "theme_btn")
+
+        # 主题切换为顶栏的太阳/月亮图标按钮
+        assert window.theme_btn.objectName() == "IconButton"
+        assert window.theme_btn.icon().isNull() is False
 
         button = window.settings_btn
         assert isinstance(button, QPushButton)
@@ -741,32 +745,83 @@ class TestThemeSwitching:
         for key in ("on_theme_change", "current_theme_provider", "on_show_help", "on_reset_layout"):
             assert kwargs.get(key) is not None
 
+    def test_theme_button_left_of_settings_and_toggles(self, window):
+        window.show()
+        QApplication.processEvents()
+        layout = window.top_bar.layout()
+        theme_idx = next(
+            i for i in range(layout.count()) if layout.itemAt(i).widget() is window.theme_btn
+        )
+        settings_idx = next(
+            i for i in range(layout.count()) if layout.itemAt(i).widget() is window.settings_btn
+        )
+        assert theme_idx < settings_idx
+        assert window.theme_btn.parentWidget() is window.top_bar
+        assert window.theme_btn.width() == 32 and window.theme_btn.height() == 32
+
+        start = window._current_theme_mode()
+        assert window.theme_btn.toolTip() == (
+            "切换为深色模式" if start == "light" else "切换为浅色模式"
+        )
+        window.theme_btn.click()
+        QApplication.processEvents()
+        toggled = "dark" if start == "light" else "light"
+        assert window._current_theme_mode() == toggled
+        assert window.theme_btn.toolTip() == (
+            "切换为浅色模式" if toggled == "dark" else "切换为深色模式"
+        )
+        assert window.settings_btn.icon().isNull() is False
+        # 再点击一次切回原主题
+        window.theme_btn.click()
+        QApplication.processEvents()
+        assert window._current_theme_mode() == start
+
     def test_custom_titlebar_window_controls_and_edges(self, window):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtWidgets import QLabel
 
-        from wfp.ui.widgets import TrafficLightButton, WindowControls
+        from wfp.ui.widgets import WinWindowButton, WinWindowControls
 
-        # 隐藏系统自带标题栏（无边框 + 透明背景），由顶栏自绘红黄绿窗口按钮
+        if window._use_native_titlebar:
+            # macOS：保留系统原生红黄绿按钮（左上角），顶栏不再自绘窗口按钮
+            assert not (window.windowFlags() & Qt.WindowType.FramelessWindowHint)
+            assert window.window_controls is None
+            layout = window.top_bar.layout()
+            assert layout.itemAt(layout.count() - 1).widget() is window.settings_btn
+            return
+
+        # Windows / Linux：无边框窗口 + 自绘 Windows 风格窗口按钮（右上角：最小化/最大化/关闭）
         assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
         assert window.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         controls = window.window_controls
-        assert isinstance(controls, WindowControls)
-        buttons = (controls.close_btn, controls.min_btn, controls.zoom_btn)
-        assert [b.kind for b in buttons] == ["close", "minimize", "zoom"]
-        assert all(isinstance(b, TrafficLightButton) for b in buttons)
+        assert isinstance(controls, WinWindowControls)
+        buttons = (controls.min_btn, controls.max_btn, controls.close_btn)
+        assert [b.kind for b in buttons] == ["minimize", "maximize", "close"]
+        assert all(isinstance(b, WinWindowButton) for b in buttons)
         assert controls.parentWidget() is window.top_bar
         for button in buttons:
-            assert button.width() == button.height() == 14
-            assert button.cursor().shape() == Qt.CursorShape.PointingHandCursor
-        assert [b.toolTip() for b in buttons] == ["关闭", "最小化", "缩放"]
+            assert (button.width(), button.height()) == (46, 32)
+        assert [b.toolTip() for b in buttons] == ["最小化", "最大化", "关闭"]
 
-        # 设置按钮位于顶栏最右侧（布局最后一项），旧文案提示已移除
+        # Windows 风格：窗口控制按钮位于顶栏最右侧，设置按钮紧邻其左
         layout = window.top_bar.layout()
-        assert layout.itemAt(layout.count() - 1).widget() is window.settings_btn
+        assert layout.itemAt(layout.count() - 1).widget() is controls
+        settings_index = next(
+            i for i in range(layout.count()) if layout.itemAt(i).widget() is window.settings_btn
+        )
+        controls_index = next(
+            i for i in range(layout.count()) if layout.itemAt(i).widget() is controls
+        )
+        assert settings_index < controls_index
         assert window.settings_btn.parentWidget() is window.top_bar
         assert window.top_bar.findChildren(QLabel, "TopHint") == []
         assert window.top_bar.height() == 50
+
+        # 最大化图标随窗口状态切换为「还原」图标
+        controls.set_maximized(True)
+        assert controls.max_btn.toolTip() == "还原"
+        controls.set_maximized(False)
+        assert controls.max_btn.toolTip() == "最大化"
 
         # 无边框窗口的四边/四角缩放命中与光标
         rect = window.rect()

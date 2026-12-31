@@ -52,7 +52,7 @@ from .widgets import (
     CardFrame,
     ElidedLabel,
     PlaceholderListWidget,
-    WindowControls,
+    WinWindowControls,
     WindowRoot,
 )
 from .worker import FormatWorker
@@ -65,8 +65,8 @@ class MainWindow(QMainWindow):
         self.worker: Optional[FormatWorker] = None
         self.setWindowTitle(f"{APP_TITLE} v{__version__}")
         self.setWindowIcon(QIcon(asset_path("app_icon.png")))
-        # macOS 保留系统原生红黄绿窗口按钮（原生标题栏透明并入顶栏，标题文字隐藏），
-        # Windows / Linux 使用无边框窗口 + 自绘红黄绿按钮，保持跨平台一致外观。
+        # macOS 保留系统原生红黄绿按钮（左上角）；Windows / Linux 使用无边框窗口 +
+        # 自绘 Windows 风格窗口按钮（右上角：最小化 / 最大化·还原 / 关闭）。
         self._use_native_titlebar = QApplication.platformName() == "cocoa"
         if self._use_native_titlebar:
             self.setProperty("wfpTitlebarBg", "surface")
@@ -161,15 +161,13 @@ class MainWindow(QMainWindow):
         else:
             bar.setFixedHeight(50)
             layout = QHBoxLayout(bar)
-            layout.setContentsMargins(16, 0, 12, 0)
+            # 右侧不留边距，让 Windows 风格窗口按钮紧贴右上角
+            layout.setContentsMargins(16, 0, 0, 0)
             layout.setSpacing(10)
-            # 自绘红黄绿窗口按钮（替代系统标题栏），点击功能与系统按钮一致
-            self.window_controls = WindowControls(bar)
+            self.window_controls = WinWindowControls(bar)
             self.window_controls.close_btn.clicked.connect(self.close)
             self.window_controls.min_btn.clicked.connect(self.showMinimized)
-            self.window_controls.zoom_btn.clicked.connect(self._toggle_maximized)
-            layout.addWidget(self.window_controls, 0, Qt.AlignmentFlag.AlignVCenter)
-            layout.addSpacing(4)
+            self.window_controls.max_btn.clicked.connect(self._toggle_maximized)
 
         icon_label = QLabel(bar)
         icon_label.setObjectName("AppLogo")
@@ -193,11 +191,22 @@ class MainWindow(QMainWindow):
 
         layout.addStretch(1)
 
-        # 设置按钮固定在最右边
+        # 主题切换按钮位于设置按钮左侧
+        self.theme_btn = QPushButton(bar)
+        self.theme_btn.setObjectName("IconButton")
+        self.theme_btn.setFixedSize(32, 32)
+        self.theme_btn.setIconSize(QSize(20, 20))
+        self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.theme_btn.setAccessibleName("切换主题")
+        self.theme_btn.clicked.connect(self._toggle_theme_mode)
+        self._refresh_theme_icon()
+        layout.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addSpacing(4)
+
+        # 设置按钮位于顶栏右侧（Windows 下紧邻最右侧窗口按钮的左边；macOS 下位于最右）
         self.settings_btn = QPushButton(bar)
         self.settings_btn.setObjectName("IconButton")
-        settings_size = 32 if self._use_native_titlebar else 36
-        self.settings_btn.setFixedSize(settings_size, settings_size)
+        self.settings_btn.setFixedSize(32, 32)
         self.settings_btn.setIconSize(QSize(20, 20))
         self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.settings_btn.setToolTip("设置（主题、配置模板与常用操作）")
@@ -205,7 +214,10 @@ class MainWindow(QMainWindow):
         self.settings_btn.setAccessibleDescription("打开设置：主题、配置模板与常用操作")
         self.settings_btn.clicked.connect(self._open_settings)
         self._refresh_settings_icon()
-        layout.addWidget(self.settings_btn)
+        layout.addWidget(self.settings_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        if self.window_controls is not None:
+            layout.addSpacing(6)
+            layout.addWidget(self.window_controls, 0, Qt.AlignmentFlag.AlignVCenter)
         bar.installEventFilter(self)
         return bar
 
@@ -334,6 +346,13 @@ class MainWindow(QMainWindow):
             self.showNormal()
         else:
             self.showMaximized()
+        if self.window_controls is not None:
+            self.window_controls.set_maximized(self.isMaximized() or self.isFullScreen())
+
+    def changeEvent(self, event):  # noqa: N802
+        if event.type() == QEvent.Type.WindowStateChange and self.window_controls is not None:
+            self.window_controls.set_maximized(self.isMaximized() or self.isFullScreen())
+        super().changeEvent(event)
 
     def _build_left_panel(self) -> QWidget:
         left = QWidget(self)
@@ -618,6 +637,28 @@ class MainWindow(QMainWindow):
         icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
         button.setIcon(icon)
 
+    def _refresh_theme_icon(self, mode: Optional[str] = None) -> None:
+        """Render the colored sun/moon SVG icon (keep its own colors, no tinting)."""
+        button = getattr(self, "theme_btn", None)
+        if button is None:
+            return
+        target = normalize_theme_mode(mode or self._current_theme_mode())
+        # 浅色模式显示月亮（提示可切到深色），深色模式显示太阳
+        icon_name = "theme_moon.svg" if target == "light" else "theme_sun.svg"
+        tip = "切换为深色模式" if target == "light" else "切换为浅色模式"
+        button.setToolTip(tip)
+        button.setAccessibleDescription(tip)
+        ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
+        pixmap = render_svg_pixmap(icon_name, 20, 20, ratio)
+        icon = QIcon()
+        for qicon_mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
+            icon.addPixmap(pixmap, qicon_mode, QIcon.State.Off)
+        button.setIcon(icon)
+
+    def _toggle_theme_mode(self) -> None:
+        target = "dark" if self._current_theme_mode() == "light" else "light"
+        self._apply_theme_mode(target)
+
     def _apply_theme_mode(self, mode: str) -> None:
         app = QApplication.instance()
         current = self._current_theme_mode()
@@ -627,6 +668,9 @@ class MainWindow(QMainWindow):
         config_store.save_theme_mode(target)
         self.panel.refresh_theme()
         self._refresh_settings_icon(target)
+        self._refresh_theme_icon(target)
+        if self.window_controls is not None:
+            self.window_controls.refresh_theme()
         self.log_view.viewport().update()
         self.file_list.viewport().update()
         self.update()
