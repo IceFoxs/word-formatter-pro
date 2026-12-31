@@ -152,6 +152,17 @@ NAV_ICON_SVGS = {
   <path d="M20.4 4.2v5.2h-5.2"/>
 </svg>
 """,
+    # 参数面板「全部折叠 / 全部展开」图标
+    "collapse_all.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M5.5 11.5L12 5l6.5 6.5"/>
+  <path d="M5.5 18.5L12 12l6.5 6.5"/>
+</svg>
+""",
+    "expand_all.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M5.5 5.5L12 12l6.5-6.5"/>
+  <path d="M5.5 12.5L12 19l6.5-6.5"/>
+</svg>
+""",
 }
 
 

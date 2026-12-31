@@ -834,6 +834,63 @@ class TestCollapsibleSections:
         assert section.content.isVisible() is True
         assert infos and "标题样式" in infos[0][1]
 
+    def test_toggle_all_sections_button_collapse_and_expand(self, window):
+        window.show()
+        QApplication.processEvents()
+        panel = window.panel
+        button = panel.toggle_sections_btn
+        assert button is not None
+        assert button.isVisible()
+        assert button.toolTip() == "全部折叠"
+
+        # 第一次点击：全部折叠
+        button.click()
+        QApplication.processEvents()
+        assert all(not section.expanded for section in panel.sections)
+        assert all(not section.content.isVisible() for section in panel.sections)
+        assert button.toolTip() == "全部展开"
+
+        # 再次点击：全部展开
+        button.click()
+        QApplication.processEvents()
+        assert all(section.expanded for section in panel.sections)
+        assert all(section.content.isVisible() for section in panel.sections)
+        assert button.toolTip() == "全部折叠"
+
+    def test_manual_section_collapse_updates_toggle_all_icon(self, window):
+        window.show()
+        QApplication.processEvents()
+        panel = window.panel
+        assert panel.toggle_sections_btn.toolTip() == "全部折叠"
+        # 手动折叠其中一个分区，按钮应切换为「全部展开」
+        panel.sections[1].header.clicked.emit()
+        QApplication.processEvents()
+        assert panel.sections[1].expanded is False
+        assert panel.toggle_sections_btn.toolTip() == "全部展开"
+        # 此时点击按钮是全部展开而非全部折叠
+        panel.toggle_sections_btn.click()
+        QApplication.processEvents()
+        assert all(section.expanded for section in panel.sections)
+
+    def test_footer_fixed_outside_scroll_area(self, window):
+        window.show()
+        QApplication.processEvents()
+        panel = window.panel
+        assert hasattr(panel, "footer_bar")
+        # 底部固定栏不在卡片/滚动内容内，而是直接位于面板底部区域
+        assert panel.footer_bar.parentWidget() is not panel.card
+        assert not panel.card.isAncestorOf(panel.footer_bar)
+        assert panel.reset_defaults_btn.parentWidget() is panel.footer_bar
+        assert panel.config_status_label.parentWidget() is panel.footer_bar
+        assert panel.footer_bar.isVisible()
+        # 折叠所有分区后，底部固定栏位置不变（不随内容滚动而移动）
+        y_before = panel.footer_bar.mapTo(panel, panel.footer_bar.rect().topLeft()).y()
+        for section in panel.sections:
+            section.set_expanded(False)
+        QApplication.processEvents()
+        y_after = panel.footer_bar.mapTo(panel, panel.footer_bar.rect().topLeft()).y()
+        assert y_before == y_after
+
 
 class TestWheelSafeCombos:
     def test_all_combos_ignore_mouse_wheel(self, window):

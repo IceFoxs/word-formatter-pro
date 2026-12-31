@@ -598,6 +598,11 @@ QLabel#ConfigPathHint {
     color: @text_faint;
     font-size: 11px;
 }
+QFrame#ConfigFooterBar {
+    background: @surface;
+    border: 1px solid @border;
+    border-radius: 12px;
+}
 
 /* ---------------- config templates ---------------- */
 QFrame#TemplateBar {

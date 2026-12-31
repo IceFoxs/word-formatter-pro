@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Callable, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QFrame,
@@ -41,6 +43,7 @@ from .help_text import (
     TABLE_HELP,
     TITLE_HELP,
 )
+from .theme import normalize_theme_mode, render_svg_pixmap, tokens_for
 from .widgets import (
     CardFrame,
     CollapsibleSection,
@@ -252,7 +255,7 @@ class ParamsPanel(QWidget):
         content_layout.addWidget(self.card)
         content_layout.addStretch(1)
         scroll.setWidget(content)
-        outer.addWidget(scroll)
+        outer.addWidget(scroll, 1)
 
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 2)
@@ -264,14 +267,32 @@ class ParamsPanel(QWidget):
         subtitle.setObjectName("CardSubtitle")
         header.addWidget(subtitle)
         header.addStretch(1)
+        self.toggle_sections_btn = QPushButton(self.card)
+        self.toggle_sections_btn.setObjectName("IconButton")
+        self.toggle_sections_btn.setFixedSize(32, 32)
+        self.toggle_sections_btn.setIconSize(QSize(20, 20))
+        self.toggle_sections_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.toggle_sections_btn.setAccessibleName("全部折叠或展开参数分区")
+        self.toggle_sections_btn.clicked.connect(self._toggle_all_sections)
+        header.addWidget(self.toggle_sections_btn)
         self.card.body.addLayout(header)
 
         self._build_sections()
+        self._sync_toggle_sections_button()
+
+        # 底部状态栏与「恢复内置默认」固定在面板底部，不随参数滚动
         if self._show_footer:
-            self.card.body.addSpacing(4)
-            self.card.body.addWidget(make_hline(self.card))
-            self.card.body.addSpacing(2)
-            self._build_config_buttons()
+            footer_holder = QWidget(self)
+            holder_layout = QVBoxLayout(footer_holder)
+            # 右侧预留 8px 与滚动区卡片右边缘对齐
+            holder_layout.setContentsMargins(0, 4, 8, 0)
+            self.footer_bar = QFrame(footer_holder)
+            self.footer_bar.setObjectName("ConfigFooterBar")
+            footer_layout = QHBoxLayout(self.footer_bar)
+            footer_layout.setContentsMargins(14, 8, 14, 8)
+            self._build_config_buttons(footer_layout)
+            holder_layout.addWidget(self.footer_bar)
+            outer.addWidget(footer_holder)
         if self._enable_autosave:
             self._connect_autosave_signals()
 
@@ -287,7 +308,10 @@ class ParamsPanel(QWidget):
 
     def refresh_theme(self) -> None:
         """Re-apply palette-dependent painting after a light/dark switch."""
-        self.template_combo.view().viewport().update()
+        combo = getattr(self, "template_combo", None)
+        if combo is not None:
+            combo.view().viewport().update()
+        self._sync_toggle_sections_button()
         self.update()
 
     def _on_param_changed(self, *_args) -> None:
@@ -395,6 +419,8 @@ class ParamsPanel(QWidget):
         section = CollapsibleSection(title, help_text or "", self._on_help, self.card)
         self.sections.append(section)
         self.card.body.addWidget(section)
+        # 手动折叠/展开单个分区后同步「全部折叠/展开」按钮图标
+        section.header.clicked.connect(self._sync_toggle_sections_button)
         self.grid = section.grid
         self._grid_row = 0
 
@@ -525,24 +551,59 @@ class ParamsPanel(QWidget):
         self._add_check(r, 0, 6, "启用符号标准化（实验功能，保守修复中英文标点混用）", "normalize_punctuation")
         self._grid_row = r + 1
 
-    def _build_config_buttons(self) -> None:
+    def _build_config_buttons(self, target_layout: Optional[QVBoxLayout] = None) -> None:
+        parent = target_layout.parentWidget() if target_layout is not None else self.card
         row = QHBoxLayout()
         row.setContentsMargins(0, 2, 0, 0)
         row.setSpacing(10)
-        self.config_status_label = ElidedLabel("", self.card)
+        self.config_status_label = ElidedLabel("", parent)
         self.config_status_label.setObjectName("ConfigPathHint")
         self.config_status_label.setFullText(
             f"参数修改自动保存至：{config_store.user_config_path()}"
         )
         row.addWidget(self.config_status_label, 1)
-        self.reset_defaults_btn = QPushButton("恢复内置默认", self.card)
+        self.reset_defaults_btn = QPushButton("恢复内置默认", parent)
         self.reset_defaults_btn.setMinimumHeight(34)
         self.reset_defaults_btn.setMinimumWidth(112)
         self.reset_defaults_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.reset_defaults_btn.setToolTip("将所有参数恢复为内置默认值")
         self.reset_defaults_btn.clicked.connect(self.reset_defaults)
         row.addWidget(self.reset_defaults_btn)
-        self.card.body.addLayout(row)
+        (target_layout if target_layout is not None else self.card.body).addLayout(row)
+
+    # ------------------------------------------------------------------ expand / collapse all
+    def _toggle_all_sections(self) -> None:
+        """全部展开时分区全部折叠，否则全部展开。"""
+        if not self.sections:
+            return
+        expand = not all(section.expanded for section in self.sections)
+        for section in self.sections:
+            section.set_expanded(expand)
+        self._sync_toggle_sections_button()
+        self._log("已展开所有参数分区。" if expand else "已折叠所有参数分区。")
+
+    def _sync_toggle_sections_button(self) -> None:
+        button = getattr(self, "toggle_sections_btn", None)
+        if button is None or not self.sections:
+            return
+        all_expanded = all(section.expanded for section in self.sections)
+        icon_name = "collapse_all.svg" if all_expanded else "expand_all.svg"
+        tooltip = "全部折叠" if all_expanded else "全部展开"
+        button.setToolTip(tooltip)
+        button.setAccessibleDescription(tooltip)
+        tokens = tokens_for(self._current_theme_mode())
+        ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
+        icon = QIcon()
+        normal = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["text_label"])
+        hover = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["primary"])
+        icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Active, QIcon.State.Off)
+        button.setIcon(icon)
+
+    @staticmethod
+    def _current_theme_mode() -> str:
+        app = QApplication.instance()
+        return normalize_theme_mode(app.property("wfpTheme") if app is not None else "light")
 
     # ------------------------------------------------------------------ dependent states
     def _update_table_state(self) -> None:
