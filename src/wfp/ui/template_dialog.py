@@ -45,6 +45,7 @@ from ..version import (
     about_info_text,
 )
 from .app_log import app_log
+from .markdown_view import MarkdownView
 from .params_panel import ParamsPanel
 from .rename_dialog import TemplateRenameDialog
 from .theme import (
@@ -1128,25 +1129,37 @@ class SettingsDialog(QDialog):
         header_layout.addWidget(toggle_btn)
         outer.addWidget(header)
 
-        details = QLabel(release.notes or tr("暂无更新说明。"), row)
-        details.setObjectName("ReleaseNotes")
-        details.setWordWrap(True)
-        details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        details.setVisible(False)
-        outer.addWidget(details)
+        # 更新说明按 Markdown 渲染（标题 / 粗体 / 列表 / 代码块 / 链接 / 表格）。
+        # 首次展开才创建渲染控件并解析：一页可能有多条版本记录，避免打开设置
+        # 页时一次性创建多个 QTextBrowser、解析全部说明。
+        notes_text = release.notes or tr("暂无更新说明。")
+        placeholder = QWidget(row)
+        placeholder.setVisible(False)
+        outer.addWidget(placeholder)
 
-        state = {"expanded": False}
+        state = {"expanded": False, "view": None}
 
         def toggle() -> None:
             state["expanded"] = not state["expanded"]
-            details.setVisible(state["expanded"])
+            view = state["view"]
+            if view is None:
+                view = MarkdownView(row)
+                view.setObjectName("ReleaseNotes")
+                outer.insertWidget(1, view)
+                outer.removeWidget(placeholder)
+                placeholder.deleteLater()
+                view.setVisible(False)
+                state["view"] = view
+                row.details = view
+                view.setMarkdown(notes_text)
+            view.setVisible(state["expanded"])
             toggle_btn.setText("⌃" if state["expanded"] else "⌄")
             toggle_btn.setToolTip(tr("收起更新说明") if state["expanded"] else tr("展开更新说明"))
 
         toggle_btn.clicked.connect(toggle)
         row.release = release
         row.header = header
-        row.details = details
+        row.details = placeholder
         row.toggle_btn = toggle_btn
         row.version_chip = version_chip
         row.new_badge = new_badge

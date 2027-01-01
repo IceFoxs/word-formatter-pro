@@ -730,22 +730,37 @@ class TestSvgLogo:
         window._refresh_github_icon("dark_ink")
         normal = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Normal, QIcon.State.Off)
         image = normal.toImage().convertToFormat(QImage.Format.Format_ARGB32)
-        solid = {
-            QColor(image.pixel(x, y)).name().lower()
-            for x in range(image.width())
-            for y in range(image.height())
-            if QColor.fromRgba(image.pixel(x, y)).alpha() >= 250
-        }
-        assert solid == {tokens_for("dark_ink")["text_label"].lower()}
+
+        def opaque_colors(img):
+            return [
+                QColor.fromRgba(img.pixel(x, y))
+                for x in range(img.width())
+                for y in range(img.height())
+                if QColor.fromRgba(img.pixel(x, y)).alpha() >= 250
+            ]
+
+        def close_to(color, hex_color, tolerance=2):
+            target = QColor(hex_color)
+            return max(
+                abs(color.red() - target.red()),
+                abs(color.green() - target.green()),
+                abs(color.blue() - target.blue()),
+            ) <= tolerance
+
+        # 主体像素精确等于主题文字色；抗锯齿/预乘像素在不同架构（x86_64 与
+        # arm64）上的取整可能差 1 个色阶，这里对边缘像素留极小容差。
+        normal_colors = opaque_colors(image)
+        expected_text = tokens_for("dark_ink")["text_label"]
+        assert normal_colors
+        assert any(color.name().lower() == expected_text.lower() for color in normal_colors)
+        assert all(close_to(color, expected_text) for color in normal_colors)
+
         hover = render_svg_pixmap("github.svg", 20, 20, 1.0, color=tokens_for("dark_ink")["primary"])
         hover_image = hover.toImage().convertToFormat(QImage.Format.Format_ARGB32)
-        hover_solid = {
-            QColor(hover_image.pixel(x, y)).name().lower()
-            for x in range(hover_image.width())
-            for y in range(hover_image.height())
-            if QColor.fromRgba(hover_image.pixel(x, y)).alpha() >= 250
-        }
-        assert tokens_for("dark_ink")["primary"].lower() in hover_solid
+        hover_colors = opaque_colors(hover_image)
+        expected_primary = tokens_for("dark_ink")["primary"]
+        assert hover_colors
+        assert any(close_to(color, expected_primary) for color in hover_colors)
         window._refresh_github_icon()
 
         opened = []
@@ -1492,27 +1507,43 @@ class TestThemeSwitching:
         # 全屏切换时边距平滑过渡：不是瞬跳，动画结束后回到目标值
         from PySide6.QtTest import QTest
 
+        def left_margin() -> int:
+            return window._top_bar_layout.contentsMargins().left()
+
+        def pump_until(predicate, timeout: int = 5000) -> bool:
+            waited = 0
+            while not predicate() and waited < timeout:
+                QTest.qWait(10)
+                waited += 10
+            return bool(predicate())
+
         window.show()
         window._top_bar_layout.setContentsMargins(12, 0, 12, 0)
         window._sync_top_bar_margins(animate=True)
         assert window._margin_anim is not None
         assert window._top_bar_margin_animating()
-        QTest.qWait(80)
-        mid = window._top_bar_layout.contentsMargins().left()
-        assert 12 <= mid < 123
-        QTest.qWait(320)
-        assert window._top_bar_layout.contentsMargins().left() == 123
+        # 逐帧采样：过渡期间应出现中间值（不是瞬跳），最后停在目标值。
+        # 用轮询等待动画结束而不是固定 sleep，避免 CI 机器较慢时误报。
+        samples: list[int] = []
+        waited = 0
+        while window._top_bar_margin_animating() and waited < 5000:
+            samples.append(left_margin())
+            QTest.qWait(10)
+            waited += 10
+        samples.append(left_margin())
         assert not window._top_bar_margin_animating()
+        assert left_margin() == 123
+        assert any(12 < value < 123 for value in samples)
 
         # 动画进行中布局刷新不会把中间值瞬跳到终值
         window._top_bar_layout.setContentsMargins(12, 0, 12, 0)
         window._sync_top_bar_margins(animate=True)
-        QTest.qWait(60)
-        mid = window._top_bar_layout.contentsMargins().left()
+        pump_until(lambda: left_margin() > 12, timeout=1000)
+        mid = left_margin()
         window._fill_native_titlebar_area()
-        assert window._top_bar_layout.contentsMargins().left() == mid
-        QTest.qWait(320)
-        assert window._top_bar_layout.contentsMargins().left() == 123
+        assert left_margin() == mid
+        assert pump_until(lambda: not window._top_bar_margin_animating())
+        assert left_margin() == 123
 
         # 退出全屏过渡期间：Qt 的 isFullScreen() 仍为 True，但窗口已缩回普通尺寸
         # （不再铺满屏幕）。此时应按普通窗口布局：侧边栏按钮滑回 123，中心控件
@@ -1527,10 +1558,9 @@ class TestThemeSwitching:
         assert window._in_fullscreen_layout() is False
         window._fill_native_titlebar_area()
         assert central.geometry() == QRect(0, 0, window.width(), window.height())
-        QTest.qWait(60)
-        assert window._top_bar_layout.contentsMargins().left() > 12
-        QTest.qWait(320)
-        assert window._top_bar_layout.contentsMargins().left() == 123
+        assert pump_until(lambda: left_margin() > 12, timeout=1000)
+        assert pump_until(lambda: not window._top_bar_margin_animating())
+        assert left_margin() == 123
 
         # 进入全屏过渡（窗口已铺满屏幕但 Qt 仍报非全屏）同样提前按全屏布局
         monkeypatch.setattr(window, "isFullScreen", lambda: False)
@@ -1538,8 +1568,8 @@ class TestThemeSwitching:
         window._window_covers_screen = lambda: True  # 模拟窗口已铺满整屏
         assert window._in_fullscreen_layout() is True
         window._sync_top_bar_margins(animate=True)
-        QTest.qWait(360)
-        assert window._top_bar_layout.contentsMargins().left() == 12
+        assert pump_until(lambda: not window._top_bar_margin_animating())
+        assert left_margin() == 12
         del window._window_covers_screen
         window._fs_covered = False
         window._top_bar_layout.setContentsMargins(123, 0, 12, 0)

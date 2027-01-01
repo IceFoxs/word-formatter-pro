@@ -86,6 +86,7 @@ a = Analysis(
     hiddenimports=[
         "wfp.ui.app",
         "wfp.ui.main_window",
+        "wfp.ui.markdown_view",
         "wfp.ui.params_panel",
         "wfp.ui.preview_dialog",
         "wfp.ui.retranslate",

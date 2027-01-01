@@ -210,4 +210,4 @@ CI 工作流见 `.github/workflows/build.yml`：
 
 ## 依赖与许可
 
-`python-docx` (MIT)、`lxml` (BSD-3-Clause)、`PySide6` (LGPLv3，动态链接)、`platformdirs` (MIT)、`pyinstaller` (GPLv2 with bootloader exception，仅构建期)。
+`python-docx` (MIT)、`lxml` (BSD-3-Clause)、`PySide6` (LGPLv3，动态链接)、`platformdirs` (MIT)、`mistune` (BSD-3-Clause，更新说明 Markdown 渲染)、`pyinstaller` (GPLv2 with bootloader exception，仅构建期)。

@@ -16,6 +16,7 @@ dependencies = [
     "PySide6>=6.8",
     "platformdirs>=4.0",
     "certifi>=2024.0",
+    "mistune>=3.0",
 ]
 
 [project.optional-dependencies]

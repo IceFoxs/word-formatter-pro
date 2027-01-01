@@ -1177,6 +1177,79 @@ class TestUpdateManagementUI:
         assert dialog.load_more_releases_btn.isHidden() is True
         dialog.close()
 
+    def test_release_notes_render_markdown_lazily(self, qapp, tpl_dir, monkeypatch):
+        import time
+
+        from PySide6.QtGui import QTextTable
+
+        from wfp.platform import updater
+        from wfp.platform.updater import ReleaseInfo
+        from wfp.ui.markdown_view import MarkdownView
+
+        notes = (
+            "## 更新内容\n\n"
+            "- **修复**了 [文档链接](https://example.test/doc)\n"
+            "- 详见 https://example.test/bare。\n\n"
+            "| 功能 | 状态 |\n| --- | --- |\n| 标题 | 已支持 |"
+        )
+
+        def fake_fetch_releases(page=1, per_page=8, timeout=6.0):
+            return (
+                ReleaseInfo(
+                    tag="v9.9.0",
+                    version="9.9.0",
+                    name="v9.9.0",
+                    url="https://example.test/releases/v9.9.0",
+                    notes=notes,
+                    published_at="2026-12-30T15:33:25Z",
+                ),
+            )
+
+        monkeypatch.setattr(updater, "fetch_releases", fake_fetch_releases)
+        dialog = self._make_dialog()
+        self._open_updates_page(dialog)
+        deadline = time.time() + 3.0
+        while time.time() < deadline:
+            QApplication.processEvents()
+            if dialog._release_rows:
+                break
+            time.sleep(0.01)
+        assert len(dialog._release_rows) == 1
+        row = dialog._release_rows[0]
+        # 未展开时不创建 Markdown 渲染控件、不解析更新说明
+        assert row.details.isHidden() is True
+        assert row.findChildren(MarkdownView) == []
+
+        row.toggle_btn.click()
+        assert isinstance(row.details, MarkdownView)
+        assert row.details.isHidden() is False
+        assert "更新内容" in row.details.text()
+        assert "修复" in row.details.text()
+        doc = row.details.document()
+        assert [f for f in doc.rootFrame().childFrames() if isinstance(f, QTextTable)]
+        anchors = []
+        block = doc.begin()
+        while block.isValid():
+            iterator = block.begin()
+            while not iterator.atEnd():
+                fragment = iterator.fragment()
+                if fragment.isValid() and fragment.charFormat().isAnchor():
+                    anchors.append(fragment.charFormat().anchorHref())
+                iterator += 1
+            block = block.next()
+        assert "https://example.test/doc" in anchors
+        assert "https://example.test/bare" in anchors
+
+        # 收起再展开复用同一视图，不重复创建/解析
+        view = row.details
+        row.toggle_btn.click()
+        assert row.details.isHidden() is True
+        row.toggle_btn.click()
+        assert row.details is view
+        assert row.details.isHidden() is False
+        assert len(row.findChildren(MarkdownView)) == 1
+        dialog.close()
+
 
 class TestLanguageSettings:
     """设置 → 常规 → 语言：English / 简体中文 / 繁體中文 分段选择器与持久化。"""

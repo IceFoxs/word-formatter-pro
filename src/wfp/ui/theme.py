@@ -883,7 +883,7 @@ QProgressBar#UpdateProgress::chunk {
     background: @primary;
     border-radius: 4px;
 }
-QWidget#ReleaseRow, QWidget#ReleaseHeader, QLabel#ReleaseDate, QLabel#ReleaseNotes {
+QWidget#ReleaseRow, QWidget#ReleaseHeader, QLabel#ReleaseDate, QLabel#ReleaseNotes, QTextBrowser#ReleaseNotes {
     background: transparent;
 }
 QLabel#ReleaseVersionChip {
@@ -918,10 +918,11 @@ QPushButton#ReleaseToggleButton:hover {
     background: @nav_hover_bg;
     color: @primary;
 }
-QLabel#ReleaseNotes {
+QTextBrowser#ReleaseNotes {
     color: @text_body;
+    background: transparent;
+    border: none;
     font-size: 12.5px;
-    padding: 0px 16px 12px 16px;
 }
 
 /* ---------------- about page ---------------- */
