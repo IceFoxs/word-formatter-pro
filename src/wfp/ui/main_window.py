@@ -12,6 +12,7 @@ from PySide6.QtCore import (
     QAbstractAnimation,
     QEasingCurve,
     QEvent,
+    QPoint,
     QRect,
     QSize,
     Qt,
@@ -144,6 +145,7 @@ class MainWindow(QMainWindow):
         # macOS 退出全屏后 Qt 会重置窗口样式并连带缩小窗口高度；记录进入全屏前的
         # 普通窗口几何，在恢复一体化标题栏后把它还原回来。
         self._windowed_geometry: Optional[QRect] = None
+        self._pending_drag_origin: Optional[QPoint] = None
         self._margin_anim: Optional[QVariantAnimation] = None
         self._was_fullscreen = False
         self._restoring_fullscreen = False
@@ -261,6 +263,7 @@ class MainWindow(QMainWindow):
         body.installEventFilter(self)
         workspace.installEventFilter(self)
         self.nav_sidebar.installEventFilter(self)
+        self._sync_frameless_chrome()
         self._layout_timer.start()
 
     def _register_module_page(self, key: str, widget: QWidget) -> None:
@@ -441,6 +444,7 @@ class MainWindow(QMainWindow):
         if isinstance(obj, QWidget) and obj.window() is self and etype in (
             QEvent.Type.MouseMove,
             QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonRelease,
             QEvent.Type.MouseButtonDblClick,
             QEvent.Type.Leave,
         ):
@@ -457,8 +461,25 @@ class MainWindow(QMainWindow):
             pos = obj.mapTo(self, event.position().toPoint())
             edges = self._edges_at(pos) if (on_top_bar or on_body) else None
             if etype == QEvent.Type.MouseMove:
+                if self._pending_drag_origin is not None:
+                    # 最大化时按住顶栏：移动超过系统拖拽阈值再还原窗口并跟随拖动。
+                    if not (event.buttons() & Qt.MouseButton.LeftButton):
+                        self._pending_drag_origin = None
+                    else:
+                        delta = event.globalPosition().toPoint() - self._pending_drag_origin
+                        if abs(delta.x()) + abs(delta.y()) >= QApplication.startDragDistance():
+                            origin = self._pending_drag_origin
+                            self._pending_drag_origin = None
+                            self._restore_for_window_drag(origin)
+                            handle = self.windowHandle()
+                            if handle is not None:
+                                handle.startSystemMove()
+                            return True
                 if on_top_bar or on_body:
                     self._apply_resize_cursor(obj, edges)
+                return False
+            if etype == QEvent.Type.MouseButtonRelease:
+                self._pending_drag_origin = None
                 return False
             if etype == QEvent.Type.MouseButtonPress and (
                 event.button() == Qt.MouseButton.LeftButton
@@ -468,9 +489,14 @@ class MainWindow(QMainWindow):
                     handle.startSystemResize(edges)
                     return True
                 if on_top_bar and handle is not None:
+                    if not self._use_native_titlebar and self.isMaximized():
+                        # 最大化时单击顶栏不立刻还原（留给双击），按住拖动才还原。
+                        self._pending_drag_origin = event.globalPosition().toPoint()
+                        return True
                     handle.startSystemMove()
                     return True
             if etype == QEvent.Type.MouseButtonDblClick and on_top_bar:
+                self._pending_drag_origin = None
                 self._toggle_maximized()
                 return True
         return super().eventFilter(obj, event)
@@ -624,6 +650,59 @@ class MainWindow(QMainWindow):
             self.showNormal()
         else:
             self.showMaximized()
+        self._sync_frameless_chrome()
+        if self.window_controls is not None:
+            self.window_controls.set_maximized(self.isMaximized() or self.isFullScreen())
+
+    def _sync_frameless_chrome(self) -> None:
+        """Windows / Linux 无边框窗口：最大化时贴齐屏幕工作区，去掉圆角与 1px
+        外框（避免四角露出桌面或留细边）；还原后恢复圆角边框。"""
+        if self._use_native_titlebar:
+            return
+        central = self.centralWidget()
+        if central is None:
+            return
+        maximized = self.isMaximized() or self._in_fullscreen_layout()
+        if isinstance(central, WindowRoot):
+            central.set_maximized_chrome(maximized)
+        layout = central.layout()
+        if layout is not None:
+            margin = 0 if maximized else 1
+            margins = layout.contentsMargins()
+            if (margins.left(), margins.top(), margins.right(), margins.bottom()) != (
+                margin,
+                margin,
+                margin,
+                margin,
+            ):
+                layout.setContentsMargins(margin, margin, margin, margin)
+
+    def _restore_for_window_drag(self, global_pos: QPoint) -> None:
+        """Windows 标准行为：最大化时按住顶栏拖动，把窗口还原为原普通尺寸并让
+        鼠标保持在顶栏相同的相对位置，随后由系统接管拖动。"""
+        normal = self.normalGeometry()
+        if normal.width() < self.minimumWidth() or normal.height() < self.minimumHeight():
+            # 没有可用的普通几何（例如启动即最大化）：按当前尺寸的 3/4 还原，
+            # 不小于窗口最小尺寸。
+            normal = QRect(
+                0,
+                0,
+                max(self.minimumWidth(), int(self.width() * 0.75)),
+                max(self.minimumHeight(), int(self.height() * 0.75)),
+            )
+        ratio = 0.5
+        if self.width() > 0:
+            ratio = (global_pos.x() - self.x()) / float(self.width())
+            ratio = min(max(ratio, 0.05), 0.95)
+        offset_y = min(max(global_pos.y() - self.y(), 0), 20)
+        self.showNormal()
+        self.setGeometry(
+            int(global_pos.x() - ratio * normal.width()),
+            int(global_pos.y() - offset_y),
+            normal.width(),
+            normal.height(),
+        )
+        self._sync_frameless_chrome()
         if self.window_controls is not None:
             self.window_controls.set_maximized(self.isMaximized() or self.isFullScreen())
 
@@ -674,9 +753,87 @@ class MainWindow(QMainWindow):
             refresh_macos_titlebar(self, self._current_theme_id())
         align_macos_traffic_lights(self)
 
+    # Windows 原生消息：无边框窗口最大化时限制在屏幕工作区内，不遮盖任务栏。
+    _WM_GETMINMAXINFO = 0x0024
+    _MONITOR_DEFAULTTONEAREST = 2
+
+    def nativeEvent(self, eventType, message):  # noqa: N802
+        if sys.platform == "win32" and not self._use_native_titlebar:
+            try:
+                handled, result = self._handle_windows_native_message(eventType, message)
+                if handled:
+                    return True, result
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
+    def _handle_windows_native_message(self, event_type, message):
+        try:
+            if isinstance(event_type, str):
+                name = event_type.encode()
+            else:
+                name = bytes(event_type)
+        except Exception:
+            return False, 0
+        if name not in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+            return False, 0
+        import ctypes
+        from ctypes import wintypes
+
+        try:
+            address = int(message)
+        except Exception:
+            try:
+                address = message.__int__()
+            except Exception:
+                return False, 0
+        msg = wintypes.MSG.from_address(address)
+        if msg.message != self._WM_GETMINMAXINFO:
+            return False, 0
+
+        class _MINMAXINFO(ctypes.Structure):
+            _fields_ = [
+                ("ptReserved", wintypes.POINT),
+                ("ptMaxSize", wintypes.POINT),
+                ("ptMaxPosition", wintypes.POINT),
+                ("ptMinTrackSize", wintypes.POINT),
+                ("ptMaxTrackSize", wintypes.POINT),
+            ]
+
+        class _MONITORINFO(ctypes.Structure):
+            _fields_ = [
+                ("cbSize", wintypes.DWORD),
+                ("rcMonitor", wintypes.RECT),
+                ("rcWork", wintypes.RECT),
+                ("dwFlags", wintypes.DWORD),
+            ]
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.MonitorFromWindow.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+        user32.MonitorFromWindow.restype = ctypes.c_void_p
+        user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        user32.GetMonitorInfoW.restype = wintypes.BOOL
+        monitor = user32.MonitorFromWindow(ctypes.c_void_p(msg.hWnd), self._MONITOR_DEFAULTTONEAREST)
+        if not monitor:
+            return False, 0
+        info = _MONITORINFO()
+        info.cbSize = ctypes.sizeof(_MONITORINFO)
+        if not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return False, 0
+        work, monitor_rect = info.rcWork, info.rcMonitor
+        mmi = _MINMAXINFO.from_address(msg.lParam)
+        mmi.ptMaxPosition.x = work.left - monitor_rect.left
+        mmi.ptMaxPosition.y = work.top - monitor_rect.top
+        mmi.ptMaxSize.x = work.right - work.left
+        mmi.ptMaxSize.y = work.bottom - work.top
+        return True, 0
+
     def changeEvent(self, event):  # noqa: N802
         if event.type() == QEvent.Type.WindowStateChange:
             fullscreen = self._in_fullscreen_layout()
+            if not self._use_native_titlebar:
+                # 最大化 / 还原（含 Win+↑↓、拖拽吸附、双击顶栏）都同步圆角与外框。
+                self._sync_frameless_chrome()
             if self.window_controls is not None:
                 self.window_controls.set_maximized(self.isMaximized() or fullscreen)
             toggled_fullscreen = fullscreen != self._was_fullscreen

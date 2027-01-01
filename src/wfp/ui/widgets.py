@@ -409,6 +409,18 @@ class WindowRoot(QWidget):
     def __init__(self, parent: Optional[QWidget] = None, radius: float = 10.0):
         super().__init__(parent)
         self._radius = float(radius)
+        self._maximized = False
+
+    def set_maximized_chrome(self, maximized: bool) -> None:
+        """最大化时窗口贴齐屏幕工作区：去掉圆角与 1px 外框，避免四角露底。"""
+        maximized = bool(maximized)
+        if self._maximized == maximized:
+            return
+        self._maximized = maximized
+        self.update()
+
+    def is_maximized_chrome(self) -> bool:
+        return self._maximized
 
     def paintEvent(self, event):  # noqa: N802 (Qt naming)
         from .theme import current_theme_id, tokens_for
@@ -416,6 +428,10 @@ class WindowRoot(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         tokens = tokens_for(current_theme_id())
+        if self._maximized:
+            painter.fillRect(self.rect(), QColor(tokens.get("app_bg", "#F2F5FA")))
+            painter.end()
+            return
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(QColor(tokens.get("border", "#E3E9F2")), 1.0))
         painter.setBrush(QColor(tokens.get("app_bg", "#F2F5FA")))

@@ -1364,6 +1364,88 @@ class TestThemeSwitching:
         assert window._cursor_shape_for(Qt.Edge.BottomEdge) == Qt.CursorShape.SizeVerCursor
         assert window._cursor_shape_for(None) is None
 
+    def test_frameless_maximize_chrome_and_drag_restore(self, fresh_window):
+        from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+        from PySide6.QtGui import QMouseEvent
+        from PySide6.QtWidgets import QApplication
+
+        window = fresh_window
+        if window._use_native_titlebar:
+            return
+        window.show()
+        QApplication.processEvents()
+        root = window.centralWidget()
+        assert not root.is_maximized_chrome()
+        assert root.layout().contentsMargins().left() == 1
+
+        # 最大化：贴齐屏幕工作区，去掉圆角与 1px 外框，按钮图标切为「还原」
+        window._toggle_maximized()
+        QApplication.processEvents()
+        assert window.isMaximized()
+        assert root.is_maximized_chrome()
+        margins = root.layout().contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (0, 0, 0, 0)
+        assert window.window_controls.max_btn.toolTip() == "还原"
+
+        # 还原：恢复圆角边框与「最大化」图标
+        window._toggle_maximized()
+        QApplication.processEvents()
+        assert not window.isMaximized()
+        assert not root.is_maximized_chrome()
+        margins = root.layout().contentsMargins()
+        assert (margins.left(), margins.top(), margins.right(), margins.bottom()) == (1, 1, 1, 1)
+        assert window.window_controls.max_btn.toolTip() == "最大化"
+
+        # 最大化时按住顶栏：单击不还原（留给双击），拖动超过阈值才还原窗口
+        window.showMaximized()
+        QApplication.processEvents()
+        assert window.isMaximized()
+        bar = window.top_bar
+        local = QPointF(bar.width() / 2.0, bar.height() / 2.0)
+        global_start = bar.mapToGlobal(QPoint(int(local.x()), int(local.y())))
+        press = QMouseEvent(
+            QEvent.Type.MouseButtonPress,
+            local,
+            QPointF(global_start),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(bar, press)
+        assert window._pending_drag_origin == global_start
+        assert window.isMaximized()
+        release = QMouseEvent(
+            QEvent.Type.MouseButtonRelease,
+            local,
+            QPointF(global_start),
+            Qt.MouseButton.LeftButton,
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(bar, release)
+        assert window._pending_drag_origin is None
+        assert window.isMaximized()
+
+        # 再次按下并移动超过拖拽阈值：先还原为普通窗口，再交给系统拖动
+        QApplication.sendEvent(bar, press)
+        assert window._pending_drag_origin == global_start
+        moved_local = local + QPointF(40, 6)
+        moved_global = global_start + QPoint(40, 6)
+        move = QMouseEvent(
+            QEvent.Type.MouseMove,
+            moved_local,
+            QPointF(moved_global),
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        QApplication.sendEvent(bar, move)
+        QApplication.processEvents()
+        assert window._pending_drag_origin is None
+        assert not window.isMaximized()
+        assert not window.centralWidget().is_maximized_chrome()
+        assert window.window_controls.max_btn.toolTip() == "最大化"
+
     def test_native_titlebar_fill_and_fullscreen_restore(self, fresh_window, monkeypatch):
         import wfp.ui.main_window as main_window_module
         from PySide6.QtCore import QRect
