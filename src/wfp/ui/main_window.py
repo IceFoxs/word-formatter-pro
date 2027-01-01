@@ -41,6 +41,7 @@ from ..platform.fonts import FontResolver
 from ..platform.paths import unique_output_path
 from ..version import APP_TITLE, __version__
 from .app_log import app_log
+from .detail_dialog import FileDetailDialog
 from .help_text import build_help_text, warning_message
 from .nav_sidebar import NavSidebar
 from .params_panel import ParamsPanel
@@ -1143,49 +1144,17 @@ class MainWindow(QMainWindow):
         message = str(name_item.data(FILE_MESSAGE_ROLE) or "")
         details = str(name_item.data(FILE_DETAIL_ROLE) or "")
 
-        dialog = QDialog(self)
-        dialog.setWindowTitle("处理详情")
-        dialog.resize(640, 540)
-        layout = QVBoxLayout(dialog)
-        layout.setContentsMargins(16, 14, 16, 12)
-        layout.setSpacing(8)
-        title = QLabel(os.path.basename(path), dialog)
-        title.setObjectName("DialogTitle")
-        layout.addWidget(title)
-
-        meta_lines = [f"状态：{FILE_STATUS_TEXT.get(status, status)}", f"原文档：{path}"]
-        if output:
-            meta_lines.append(f"输出文件：{output}")
-        if message and status in ("failed", "skipped"):
-            meta_lines.append(f"说明：{message}")
-        meta = QLabel("\n".join(meta_lines), dialog)
-        meta.setObjectName("DialogSubtitle")
-        meta.setWordWrap(True)
-        meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(meta)
-
-        viewer = QPlainTextEdit(dialog)
-        viewer.setObjectName("DetailView")
-        viewer.setReadOnly(True)
-        viewer.setPlainText(details or "尚未处理。点击主界面的「开始处理」后，可在此查看该文档的处理细节。")
-        layout.addWidget(viewer, 1)
-
-        bottom = QHBoxLayout()
-        reveal_btn = QPushButton("定位原文档", dialog)
-        reveal_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        reveal_btn.clicked.connect(lambda _=False: self._reveal_path(path))
-        bottom.addWidget(reveal_btn)
-        open_btn = QPushButton("打开输出文件", dialog)
-        open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_btn.setEnabled(bool(output) and Path(output).exists())
-        open_btn.clicked.connect(lambda _=False: self._open_local_path(output))
-        bottom.addWidget(open_btn)
-        bottom.addStretch(1)
-        close_btn = QPushButton("关闭", dialog)
-        close_btn.setMinimumWidth(88)
-        close_btn.clicked.connect(dialog.accept)
-        bottom.addWidget(close_btn)
-        layout.addLayout(bottom)
+        dialog = FileDetailDialog(
+            self,
+            name=os.path.basename(path),
+            path=path,
+            status=status,
+            output=output,
+            message=message,
+            details=details,
+            on_reveal=self._reveal_path,
+            on_open=self._open_local_path,
+        )
         dialog.exec()
 
     # ------------------------------------------------------------------ processing

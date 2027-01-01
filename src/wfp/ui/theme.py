@@ -643,36 +643,72 @@ QLabel#DialogSubtitle {
     font-size: 12px;
     color: @text_muted;
 }
-QFrame#DetailPanel {
-    background: @surface_alt;
-    border: 1px solid @border_list;
-    border-radius: 10px;
+/* ---------------- file detail dialog ---------------- */
+QDialog#FileDetailDialog {
+    background: @surface;
 }
-QLabel#DetailName {
-    font-size: 15px;
+QFrame#DetailCard {
+    background: @surface_alt;
+    border: 1px solid @border;
+    border-radius: 12px;
+}
+QLabel#DetailTitle {
+    font-size: 17px;
     font-weight: 700;
     color: @text_strong;
 }
-QLabel#DetailBadge {
-    background: @badge_user_bg;
-    color: @badge_user_text;
-    border-radius: 9px;
-    padding: 0px 9px;
-    font-size: 11px;
-    font-weight: 600;
+QLabel#DetailSubtitle {
+    font-size: 12px;
+    color: @text_muted;
 }
 QLabel#DetailKey {
     color: @text_muted;
     font-size: 12px;
 }
-QLabel#DetailValue {
+QLabel#DetailPath, QLabel#DetailNote {
     color: @text;
     font-size: 12.5px;
-    font-weight: 500;
 }
-QLabel#DetailHint {
-    color: @text_faint;
+QLabel#DetailSectionTitle {
+    color: @text_label;
+    font-size: 12px;
+    font-weight: 600;
+}
+QPushButton#GhostButton {
+    background: transparent;
+    border: 1px solid @border_soft;
+    border-radius: 6px;
+    padding: 2px 8px;
     font-size: 11px;
+    font-weight: 600;
+    color: @text_muted;
+}
+QPushButton#GhostButton:hover {
+    background: @primary_soft3_bg;
+    border-color: @primary_soft_border;
+    color: @primary;
+}
+QPushButton#GhostButton:pressed {
+    background: @primary_soft4_bg;
+}
+QPushButton#DetailPrimary {
+    background: @primary_soft_bg;
+    border: 1px solid @primary_soft_border;
+    color: @primary;
+    padding: 6px 16px;
+}
+QPushButton#DetailPrimary:hover {
+    background: @primary_soft2_bg;
+    border-color: @primary_soft_border;
+    color: @primary_hover;
+}
+QPushButton#DetailPrimary:pressed {
+    background: @primary_soft4_bg;
+}
+QPushButton#DetailPrimary:disabled {
+    color: @text_faint;
+    background: @surface_alt;
+    border-color: @border_button_disabled;
 }
 
 

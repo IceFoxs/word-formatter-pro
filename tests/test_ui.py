@@ -1455,3 +1455,98 @@ class TestFileStatusList:
         window._reset_file_states()
         assert item.data(FILE_STATUS_ROLE) == "pending"
         assert item.data(FILE_OUTPUT_ROLE) == ""
+
+
+class TestFileDetailDialog:
+    def test_success_dialog_shows_rows_actions_and_copy(self, qapp, tmp_path):
+        from wfp.ui.detail_dialog import FileDetailDialog
+        from wfp.ui.widgets import ElidedLabel
+
+        src = tmp_path / "样例文档.docx"
+        out = tmp_path / "样例文档_已排版.docx"
+        src.write_text("x", encoding="utf-8")
+        out.write_text("ok", encoding="utf-8")
+        revealed, opened = [], []
+        dlg = FileDetailDialog(
+            None,
+            name=src.name,
+            path=str(src),
+            status="success",
+            output=str(out),
+            details="第一行\n第二行",
+            on_reveal=revealed.append,
+            on_open=opened.append,
+        )
+        assert dlg.objectName() == "FileDetailDialog"
+        assert dlg.status_pill.status() == "success"
+
+        paths = [w for w in dlg.findChildren(ElidedLabel) if w.objectName() == "DetailPath"]
+        assert [w.fullText() for w in paths] == [str(src), str(out)]
+        assert dlg.detail_view.toPlainText() == "第一行\n第二行"
+        assert dlg.open_btn.isEnabled()
+
+        # 复制按钮把完整路径写入剪贴板
+        copy_btns = [b for b in dlg.findChildren(QPushButton) if b.objectName() == "GhostButton"]
+        assert len(copy_btns) == 2
+        copy_btns[0].click()
+        assert QApplication.clipboard().text() == str(src)
+        assert copy_btns[0].text() == "已复制"
+
+        dlg.open_btn.click()
+        assert opened == [str(out)]
+        dlg.deleteLater()
+
+    def test_pending_dialog_shows_placeholder_and_disables_open(self, qapp, tmp_path):
+        from wfp.ui.detail_dialog import FileDetailDialog
+        from wfp.ui.widgets import ElidedLabel
+
+        src = tmp_path / "待处理.docx"
+        src.write_text("x", encoding="utf-8")
+        dlg = FileDetailDialog(None, name=src.name, path=str(src), status="pending")
+        assert dlg.status_pill.status() == "pending"
+        assert "尚未处理" in dlg.detail_view.placeholderText()
+        assert dlg.detail_view.toPlainText() == ""
+        assert not dlg.open_btn.isEnabled()
+        paths = [w for w in dlg.findChildren(ElidedLabel) if w.objectName() == "DetailPath"]
+        assert len(paths) == 1
+        dlg.deleteLater()
+
+    def test_failed_dialog_shows_message_note(self, qapp, tmp_path):
+        from wfp.ui.detail_dialog import FileDetailDialog
+        from wfp.ui.widgets import ElidedLabel
+
+        src = tmp_path / "损坏文档.docx"
+        src.write_text("x", encoding="utf-8")
+        dlg = FileDetailDialog(
+            None,
+            name=src.name,
+            path=str(src),
+            status="failed",
+            message="模拟失败原因",
+            details="处理日志",
+        )
+        notes = [w for w in dlg.findChildren(ElidedLabel) if w.objectName() == "DetailNote"]
+        assert [w.fullText() for w in notes] == ["模拟失败原因"]
+        assert "color:" in notes[0].styleSheet()
+        assert not dlg.open_btn.isEnabled()
+        dlg.deleteLater()
+
+    def test_detail_button_opens_dialog(self, window, monkeypatch, tmp_path):
+        from wfp.ui import main_window as mw
+
+        src = tmp_path / "示例.docx"
+        src.write_text("x", encoding="utf-8")
+        window._add_paths([str(src)])
+        seen = {}
+
+        class FakeDialog:
+            def __init__(self, parent, **kwargs):
+                seen.update(kwargs)
+
+            def exec(self):
+                return 1
+
+        monkeypatch.setattr(mw, "FileDetailDialog", FakeDialog)
+        window._show_file_detail(str(src))
+        assert seen["name"] == "示例.docx"
+        assert seen["status"] == "pending"
