@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from docx import Document
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox, QPushButton
 
 from wfp.config import DEFAULT_CONFIG
@@ -51,6 +52,10 @@ def window(qapp, monkeypatch, tmp_path):
     yield win
     win.close()
     win.deleteLater()
+    # 测试里没有真正的事件循环，deleteLater 投递的 DeferredDelete 需要手动冲刷，
+    # 否则旧窗口会残留在 topLevelWidgets() 里，拖累后续每次 apply_theme 的
+    # _polish_windows（耗时随用例数平方增长）
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
 
 
@@ -653,8 +658,8 @@ class TestThemeSwitching:
         assert light_qss == dark_qss == lilac_qss
         assert "palette(highlight)" in light_qss and "palette(window)" in light_qss
         assert "combobox-popup: 0" in light_qss
-        # 排版日志 / 软件日志框跟随主题调色板（浅色浅底深字 / 深色深底浅字）
-        assert "QPlainTextEdit#LogView, QPlainTextEdit#AppLogView {\n    background-color: palette(base);" in light_qss
+        # 排版日志 / 软件日志 / 处理详情框跟随主题调色板（浅色浅底深字 / 深色深底浅字）
+        assert "QPlainTextEdit#LogView, QPlainTextEdit#AppLogView, QPlainTextEdit#DetailView {\n    background-color: palette(base);" in light_qss
         assert "color: palette(text);" in light_qss
         assert "font-family" not in light_qss.split("QWidget {", 1)[1][:120]
         assert "* {" not in light_qss
