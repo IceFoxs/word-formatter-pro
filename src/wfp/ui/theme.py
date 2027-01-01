@@ -734,6 +734,33 @@ QPushButton#DetailPrimary:disabled {
     border-color: @border_button_disabled;
 }
 
+/* ---------------- docx preview dialog ---------------- */
+QDialog#DocxPreviewDialog {
+    background: @surface;
+}
+QLabel#PreviewTitle {
+    font-size: 15px;
+    font-weight: 700;
+    color: @text_strong;
+}
+QLabel#PreviewStatus {
+    font-size: 12px;
+    color: @text_muted;
+}
+QLabel#PreviewZoom {
+    font-size: 12px;
+    color: @text_body;
+}
+QLabel#PreviewHint, QLabel#PreviewFallback {
+    font-size: 12px;
+    color: @text_muted;
+}
+QFrame#PreviewFrame {
+    background: @app_bg;
+    border: 1px solid @border;
+    border-radius: 10px;
+}
+
 
 /* ---------------- settings dialog (sidebar + cards) ---------------- */
 QDialog#SettingsDialog {
@@ -1415,8 +1442,31 @@ class _TitlebarSync(QObject):
 def _install_titlebar_sync(app) -> None:
     if getattr(app, "_wfp_titlebar_sync", None) is None:
         sync = _TitlebarSync(app)
-        app.installEventFilter(sync)
         setattr(app, "_wfp_titlebar_sync", sync)
+        app.installEventFilter(sync)
+        app.setProperty("_wfpTitlebarSyncInstalled", True)
+
+
+def set_titlebar_sync_enabled(app, enabled: bool) -> None:
+    """Attach/detach the app-level titlebar sync filter.
+
+    Qt WebEngine crashes when a Python-level application event filter is
+    installed while its renderer starts, so the preview dialog detaches this
+    filter for the lifetime of its web view (and applies its own titlebar).
+    """
+    sync = getattr(app, "_wfp_titlebar_sync", None)
+    if sync is None:
+        if enabled:
+            _install_titlebar_sync(app)
+        return
+    if enabled:
+        if app.property("_wfpTitlebarSyncInstalled"):
+            return
+        app.installEventFilter(sync)
+        app.setProperty("_wfpTitlebarSyncInstalled", True)
+    elif app.property("_wfpTitlebarSyncInstalled"):
+        app.removeEventFilter(sync)
+        app.setProperty("_wfpTitlebarSyncInstalled", False)
 
 
 def apply_window_theme(window: QWidget, theme: str = "light") -> None:

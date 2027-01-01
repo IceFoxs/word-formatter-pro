@@ -676,7 +676,7 @@ class DividerSplitter(QSplitter):
 
 
 class FileTableWidget(QTableWidget):
-    """Queued-file table: 文档 | 状态 | 操作（处理 / 详情）。
+    """Queued-file table: 文档 | 状态 | 操作（处理 / 预览 / 详情 / 移除）。
 
     Keeps a tiny compatibility surface for the old list widget (``count()``,
     ``item(row)``, ``clear()``) so existing call sites stay simple.
@@ -698,7 +698,7 @@ class FileTableWidget(QTableWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         self.setColumnWidth(1, 70)
-        self.setColumnWidth(2, 132)
+        self.setColumnWidth(2, 172)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

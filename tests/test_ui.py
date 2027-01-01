@@ -1764,7 +1764,7 @@ class TestFileStatusList:
         for row in range(2):
             holder = window.file_list.cellWidget(row, 2)
             btn_texts = [b.text() for b in holder.findChildren(QPushButton)]
-            assert btn_texts == ["处理", "详情", "移除"]
+            assert btn_texts == ["处理", "预览", "详情", "移除"]
             assert all(b.objectName() == "LinkButton" for b in holder.findChildren(QPushButton))
         # 移除第二行：只移除该文件，第一行保留、原文件仍在磁盘上
         holder = window.file_list.cellWidget(1, 2)
@@ -1949,6 +1949,70 @@ class TestFileDetailDialog:
             assert bg == tokens["app_bg"], tid
         for widget in (*popups, plain_window):
             widget.deleteLater()
+
+
+class TestDocxPreviewIntegration:
+    """列表「预览」入口与 .docx 限制提示。"""
+
+    def test_preview_button_opens_dialog_for_docx(self, window, tmp_path, monkeypatch):
+        from docx import Document
+
+        from wfp.ui import preview_dialog as preview_module
+
+        src = tmp_path / "示例文档.docx"
+        Document().save(str(src))
+        window._add_paths([str(src)])
+        holder = window.file_list.cellWidget(0, 2)
+        assert holder.preview_btn.text() == "预览"
+
+        seen = {}
+
+        class FakeDialog:
+            def __init__(self, parent, **kwargs):
+                seen["parent"] = parent
+                seen.update(kwargs)
+
+            def exec(self):
+                seen["exec"] = True
+                return 1
+
+        monkeypatch.setattr(preview_module, "DocxPreviewDialog", FakeDialog)
+        holder.preview_btn.click()
+        assert seen["path"] == str(src)
+        assert seen["parent"] is window
+        assert seen.get("exec") is True
+
+    def test_preview_only_allows_existing_docx(self, window, tmp_path, monkeypatch):
+        from wfp.ui import preview_dialog as preview_module
+
+        infos, warnings = [], []
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
+        monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
+
+        class NoDialog:
+            def __init__(self, *a, **k):
+                raise AssertionError("dialog must not open for unsupported files")
+
+        monkeypatch.setattr(preview_module, "DocxPreviewDialog", NoDialog)
+
+        legacy = tmp_path / "旧格式.doc"
+        legacy.write_bytes(b"legacy")
+        sketch = tmp_path / "旧格式.wps"
+        sketch.write_bytes(b"legacy")
+        plain = tmp_path / "说明.txt"
+        plain.write_text("text", encoding="utf-8")
+        missing = tmp_path / "不存在.docx"
+
+        window._preview_file(str(legacy))
+        window._preview_file(str(sketch))
+        window._preview_file(str(plain))
+        assert len(infos) == 3
+        assert "仅支持预览 .docx" in infos[0][2] and ".doc / .wps" in infos[0][2]
+        assert "仅支持预览 .docx" in infos[1][2]
+        assert "仅支持预览 .docx" in infos[2][2]
+
+        window._preview_file(str(missing))
+        assert warnings and "文件不存在" in warnings[0][2]
 
 
 class TestProcessorTabs:

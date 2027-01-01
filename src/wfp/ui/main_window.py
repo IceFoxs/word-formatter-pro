@@ -1088,7 +1088,7 @@ class MainWindow(QMainWindow):
         self._apply_row_state(row, "pending", "", "", "")
 
     def _build_row_actions(self, path: str) -> QWidget:
-        """操作列：单独处理 / 查看详情 / 从列表移除（按钮随行，不依赖固定行号）。"""
+        """操作列：单独处理 / 预览 / 查看详情 / 从列表移除（按钮随行，不依赖固定行号）。"""
         holder = QWidget(self.file_list)
         holder.setObjectName("RowActions")
         layout = QHBoxLayout(holder)
@@ -1102,6 +1102,13 @@ class MainWindow(QMainWindow):
         process_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         process_btn.setToolTip("仅用当前参数处理这个文档")
         process_btn.clicked.connect(lambda _=False, p=path: self._process_single_file(p))
+
+        preview_btn = QPushButton("预览", holder)
+        preview_btn.setObjectName("LinkButton")
+        preview_btn.setFixedHeight(24)
+        preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        preview_btn.setToolTip("高保真预览该文档（支持 .docx）")
+        preview_btn.clicked.connect(lambda _=False, p=path: self._preview_file(p))
 
         btn = QPushButton("详情", holder)
         btn.setObjectName("LinkButton")
@@ -1118,9 +1125,11 @@ class MainWindow(QMainWindow):
         remove_btn.clicked.connect(lambda _=False, p=path: self._remove_file_path(p))
 
         layout.addWidget(process_btn)
+        layout.addWidget(preview_btn)
         layout.addWidget(btn)
         layout.addWidget(remove_btn)
         holder.process_btn = process_btn
+        holder.preview_btn = preview_btn
         holder.remove_btn = remove_btn
         return holder
 
@@ -1255,6 +1264,8 @@ class MainWindow(QMainWindow):
         act_process_this = menu.addAction("单独处理该文件")
         act_process_this.setEnabled(not self.is_processing)
         act_process_this.triggered.connect(lambda _=False, p=path: self._process_single_file(p))
+        act_preview = menu.addAction("预览文档…")
+        act_preview.triggered.connect(lambda _=False, p=path: self._preview_file(p))
         act_detail = menu.addAction("查看处理详情…")
         act_detail.triggered.connect(lambda _=False, p=path: self._show_file_detail(p))
         menu.addSeparator()
@@ -1295,6 +1306,24 @@ class MainWindow(QMainWindow):
             on_reveal=self._reveal_path,
             on_open=self._open_local_path,
         )
+        dialog.exec()
+
+    def _preview_file(self, path: str) -> None:
+        """高保真预览 .docx 原文档（docx-preview + WebEngine，本地离线渲染）。"""
+        if not path or not Path(path).is_file():
+            QMessageBox.warning(self, "文档预览", f"文件不存在：\n{path}")
+            return
+        ext = os.path.splitext(path)[1].lower()
+        if ext != ".docx":
+            if ext in (".doc", ".wps"):
+                message = "当前仅支持预览 .docx 文档。\n.doc / .wps 文件请先处理后再预览输出文件，或用系统程序打开。"
+            else:
+                message = "当前仅支持预览 .docx 文档。"
+            QMessageBox.information(self, "文档预览", message)
+            return
+        from .preview_dialog import DocxPreviewDialog
+
+        dialog = DocxPreviewDialog(self, path=path)
         dialog.exec()
 
     # ------------------------------------------------------------------ processing

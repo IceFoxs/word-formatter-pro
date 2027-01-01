@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文档预览</title>
+<style>
+  :root {
+    --canvas-bg: #1e2530;
+    --canvas-fg: #cbd5e1;
+    --page-shadow: rgba(0, 0, 0, 0.35);
+  }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--canvas-bg);
+  }
+  body {
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  }
+  #scroller {
+    position: absolute;
+    inset: 0;
+    overflow: auto;
+  }
+  #container {
+    min-height: 100%;
+    transform-origin: top left;
+  }
+  #status {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    color: var(--canvas-fg);
+    font-size: 13px;
+    text-align: center;
+    white-space: pre-wrap;
+    pointer-events: none;
+  }
+  #container .docx-wrapper {
+    background: transparent !important;
+    padding: 20px 0 !important;
+    align-items: center;
+  }
+  #container .docx-wrapper > section.docx {
+    box-shadow: 0 4px 18px var(--page-shadow);
+    margin-bottom: 20px !important;
+  }
+</style>
+</head>
+<body>
+<div id="scroller">
+  <div id="container"></div>
+</div>
+<div id="status">正在加载预览组件…</div>
+<script src="jszip.min.js"></script>
+<script src="docx-preview.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var state = "init";
+  var zoom = 1;
+  var basePageWidth = 0;
+
+  var scroller = document.getElementById("scroller");
+  var container = document.getElementById("container");
+  var statusEl = document.getElementById("status");
+
+  function setState(value) {
+    state = value;
+    window.__wfpState = value;
+  }
+
+  function setStatus(text) {
+    statusEl.textContent = text;
+    statusEl.style.display = text ? "flex" : "none";
+  }
+
+  // 公文字体在缺失时按顺序回退，尽可能还原字体观感（Windows 常见字体 → macOS 字体 → 通用族）
+  var FONT_FALLBACK_RULES = [
+    { re: /小标宋/i, fallbacks: ["FZXiaoBiaoSong-B05S", "Songti SC", "STSong", "SimSun", "宋体", "serif"] },
+    { re: /仿宋|FangSong/i, fallbacks: ["FangSong", "仿宋", "STFangsong", "Songti SC", "SimSun", "宋体", "serif"] },
+    { re: /楷体|KaiTi|楷/i, fallbacks: ["KaiTi", "楷体", "Kaiti SC", "STKaiti", "BiauKai", "serif"] },
+    { re: /黑体|SimHei/i, fallbacks: ["SimHei", "黑体", "Heiti SC", "STHeiti", "PingFang SC", "Microsoft YaHei", "sans-serif"] },
+    { re: /宋体|SimSun/i, fallbacks: ["Songti SC", "STSong", "SimSun", "宋体", "serif"] },
+    { re: /微软雅黑|YaHei/i, fallbacks: ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"] }
+  ];
+
+  function quoteFont(name) {
+    if (/^[A-Za-z0-9_-]+$/.test(name)) {
+      return name;
+    }
+    return '"' + name.replace(/"/g, "") + '"';
+  }
+
+  function buildFontStack(raw) {
+    var names = String(raw || "").split(",").map(function (s) {
+      return s.trim().replace(/^["']|["']$/g, "");
+    }).filter(Boolean);
+    var out = [];
+    function add(name) {
+      if (name && !out.some(function (existing) { return existing.toLowerCase() === name.toLowerCase(); })) {
+        out.push(name);
+      }
+    }
+    names.forEach(add);
+    names.forEach(function (name) {
+      for (var i = 0; i < FONT_FALLBACK_RULES.length; i++) {
+        if (FONT_FALLBACK_RULES[i].re.test(name)) {
+          FONT_FALLBACK_RULES[i].fallbacks.forEach(add);
+          break;
+        }
+      }
+    });
+    ["PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "sans-serif"].forEach(add);
+    return out.map(quoteFont).join(", ");
+  }
+
+  function enhanceFonts(root) {
+    var nodes = root.querySelectorAll("[style]");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var ff = el.style.fontFamily;
+      if (!ff) {
+        continue;
+      }
+      el.style.fontFamily = buildFontStack(ff);
+    }
+  }
+
+  function applyTheme(options) {
+    options = options || {};
+    var rootStyle = document.documentElement.style;
+    if (options.canvasBg) {
+      rootStyle.setProperty("--canvas-bg", options.canvasBg);
+    }
+    if (options.canvasFg) {
+      rootStyle.setProperty("--canvas-fg", options.canvasFg);
+    }
+    if (options.pageShadow) {
+      rootStyle.setProperty("--page-shadow", options.pageShadow);
+    }
+  }
+
+  function setZoom(scale) {
+    var next = Number(scale);
+    if (!isFinite(next)) {
+      next = 1;
+    }
+    zoom = Math.min(2.5, Math.max(0.35, next));
+    container.style.zoom = String(zoom);
+    window.__wfpZoom = zoom;
+    return zoom;
+  }
+
+  function zoomStep(delta) {
+    return setZoom(zoom + delta);
+  }
+
+  function fitWidth() {
+    var page = container.querySelector("section.docx");
+    if (!page) {
+      return setZoom(1);
+    }
+    if (!basePageWidth) {
+      basePageWidth = page.offsetWidth / zoom;
+    }
+    var available = Math.max(240, scroller.clientWidth - 48);
+    return setZoom(available / basePageWidth);
+  }
+
+  function setZoom100() {
+    return setZoom(1);
+  }
+
+  function pageCount() {
+    return container.querySelectorAll("section.docx").length;
+  }
+
+  // docx-preview 只按显式分页符 / 分节符切分 section，长节会得到一张远超 A4 的长纸。
+  // 这里按页面可用高度把超长 section 重新切成多页：所有测量一次性读完，再批量移动节点（不深拷贝正文），
+  // 跨页表格按行拆分并保留 colgroup，避免产生整页 clone 带来的额外内存与重排。
+  var paginateMs = 0;
+  var MAX_PAGES_PER_SECTION = 500;
+
+  function px(value) {
+    var n = parseFloat(value);
+    return isFinite(n) ? n : 0;
+  }
+
+  function paginateSection(section) {
+    if (section.offsetHeight <= 0) {
+      return null;
+    }
+    var cs = getComputedStyle(section);
+    var pageHeight = parseFloat(cs.minHeight);
+    if (!isFinite(pageHeight) || pageHeight <= 0) {
+      return null;
+    }
+    if (section.offsetHeight <= pageHeight + 2) {
+      return null;
+    }
+
+    var padTop = px(cs.paddingTop);
+    var padBottom = px(cs.paddingBottom);
+    var header = null;
+    var footer = null;
+    var articles = [];
+    var others = [];
+    var kids = section.children;
+    for (var k = 0; k < kids.length; k++) {
+      var tag = kids[k].tagName;
+      if (tag === "HEADER") {
+        header = kids[k];
+      } else if (tag === "FOOTER") {
+        footer = kids[k];
+      } else if (tag === "ARTICLE") {
+        articles.push(kids[k]);
+      } else {
+        others.push(kids[k]);
+      }
+    }
+    if (articles.length === 0) {
+      return null;
+    }
+
+    var contentTop = padTop;
+    if (header) {
+      var headerBottom = header.offsetTop + header.offsetHeight;
+      if (headerBottom > contentTop) {
+        contentTop = headerBottom;
+      }
+    }
+    var bottomReserve = padBottom;
+    if (footer) {
+      var fcs = getComputedStyle(footer);
+      var occupied = footer.offsetHeight + px(fcs.marginTop) + px(fcs.marginBottom);
+      if (occupied > bottomReserve) {
+        bottomReserve = occupied;
+      }
+    }
+    var avail = pageHeight - contentTop - bottomReserve;
+    if (!(avail > 48)) {
+      return null;
+    }
+
+    // 一次读完全部块的几何信息（避免读-写交替触发反复重排）
+    // rects 按文档顺序跨 article 收集，块间距/跨节间距都按原位置差值计算，分页后才不会累积漂移
+    var blocks = [];
+    var seqRects = [];
+    for (var a = 0; a < articles.length; a++) {
+      var art = articles[a];
+      var artKids = art.children;
+      for (var b = 0; b < artKids.length; b++) {
+        var el = artKids[b];
+        seqRects.push(el.getBoundingClientRect());
+        blocks.push({ el: el, article: art, extent: 0, height: 0, marginTop: 0 });
+      }
+    }
+    if (blocks.length < 2) {
+      return null;
+    }
+    for (var m = 0; m < blocks.length; m++) {
+      var rect = seqRects[m];
+      var nextTop = (m + 1 < blocks.length) ? seqRects[m + 1].top : rect.bottom;
+      var extent = nextTop - rect.top;
+      if (!(extent > 0)) {
+        extent = rect.height;
+      }
+      blocks[m].extent = extent;
+      blocks[m].height = rect.height;
+      if (blocks[m].el.tagName === "P" || blocks[m].el.tagName === "TABLE" || blocks[m].el.tagName === "DIV") {
+        // 块成为新页第一个元素时，其 margin-top 不再与前一块折叠，需要单独计入
+        blocks[m].marginTop = px(getComputedStyle(blocks[m].el).marginTop);
+      }
+      if (blocks[m].el.tagName === "TABLE" && blocks[m].height > avail * 0.45) {
+        var info = measureTableInfo(blocks[m].el);
+        if (info && info.groups.length > 1) {
+          blocks[m].tableInfo = info;
+        }
+      }
+    }
+    seqRects = null;
+
+    function measureTableInfo(table) {
+      var trs = table.querySelectorAll("tr");
+      var rows = [];
+      for (var t = 0; t < trs.length; t++) {
+        if (trs[t].closest("table") === table) {
+          rows.push(trs[t]);
+        }
+      }
+      var heights = [];
+      for (var h = 0; h < rows.length; h++) {
+        heights.push(rows[h].getBoundingClientRect().height);
+      }
+      var groups = [];
+      var i = 0;
+      while (i < rows.length) {
+        var end = i;
+        var scan = i;
+        while (scan <= end) {
+          var cells = rows[scan].cells || [];
+          for (var c = 0; c < cells.length; c++) {
+            var span = cells[c].rowSpan || 1;
+            if (span > 1 && scan + span - 1 > end) {
+              end = scan + span - 1;
+            }
+          }
+          scan++;
+        }
+        if (end >= rows.length) {
+          end = rows.length - 1;
+        }
+        var hSum = 0;
+        var groupRows = [];
+        for (var j = i; j <= end; j++) {
+          groupRows.push(rows[j]);
+          hSum += heights[j];
+        }
+        groups.push({ rows: groupRows, height: hSum });
+        i = end + 1;
+      }
+      var colgroup = null;
+      var thead = null;
+      var tKids = table.children;
+      for (var k = 0; k < tKids.length; k++) {
+        if (tKids[k].tagName === "COLGROUP") {
+          colgroup = tKids[k];
+        } else if (tKids[k].tagName === "THEAD") {
+          thead = tKids[k];
+        }
+      }
+      if (!groups.length) {
+        return null;
+      }
+      return {
+        groups: groups,
+        colgroup: colgroup ? colgroup.cloneNode(true) : null,
+        thead: thead ? thead.cloneNode(true) : null
+      };
+    }
+
+    // 原始 article 全部摘下来，原 section 作为第 1 页复用（只保留页眉页脚）
+    for (var r0 = 0; r0 < articles.length; r0++) {
+      if (articles[r0].parentNode === section) {
+        section.removeChild(articles[r0]);
+      }
+    }
+
+    var result = [];
+    var current = null;
+    var hitPageLimit = false;
+
+    function newPage() {
+      if (result.length >= MAX_PAGES_PER_SECTION) {
+        hitPageLimit = true;
+        return null;
+      }
+      var sec;
+      var isFirst = result.length === 0;
+      var footerEl = null;
+      if (isFirst) {
+        sec = section;
+        footerEl = footer;
+      } else {
+        sec = section.cloneNode(false);
+        if (header) {
+          sec.appendChild(header.cloneNode(true));
+        }
+        if (footer) {
+          footerEl = footer.cloneNode(true);
+          sec.appendChild(footerEl);
+        }
+      }
+      result.push(sec);
+      return { section: sec, footer: footerEl, articles: new Map(), used: 0 };
+    }
+
+    function articleFor(pg, srcArticle) {
+      var found = pg.articles.get(srcArticle);
+      if (!found) {
+        found = srcArticle.cloneNode(false);
+        pg.articles.set(srcArticle, found);
+        if (pg.footer && pg.footer.parentNode === pg.section) {
+          pg.section.insertBefore(found, pg.footer);
+        } else {
+          pg.section.appendChild(found);
+        }
+      }
+      return found;
+    }
+
+    function appendNode(pg, srcArticle, node) {
+      articleFor(pg, srcArticle).appendChild(node);
+    }
+
+    function placeTable(block) {
+      var table = block.el;
+      var info = block.tableInfo;
+      if (!info) {
+        return false;
+      }
+      var groups = info.groups;
+      var colgroupClone = info.colgroup;
+      var theadClone = info.thead;
+      var gi = 0;
+      var isFirstPiece = true;
+      while (gi < groups.length) {
+        if (hitPageLimit) {
+          // 触发页数上限：把剩余行全部塞到当前页，确保不丢内容
+          if (current) {
+            var rest = table.cloneNode(false);
+            if (colgroupClone) {
+              rest.appendChild(colgroupClone.cloneNode(true));
+            }
+            if (theadClone) {
+              rest.appendChild(theadClone.cloneNode(true));
+            }
+            for (; gi < groups.length; gi++) {
+              for (var rr = 0; rr < groups[gi].rows.length; rr++) {
+                rest.appendChild(groups[gi].rows[rr]);
+              }
+            }
+            appendNode(current, block.article, rest);
+          }
+          break;
+        }
+        if (!current) {
+          current = newPage();
+          if (!current) {
+            continue;
+          }
+          current.used = isFirstPiece ? (block.marginTop || 0) : 0;
+        }
+        var rem = avail - current.used;
+        if (current.used > (isFirstPiece ? (block.marginTop || 0) : 0) && groups[gi].height > rem + 0.5) {
+          current = null;
+          continue;
+        }
+        var take = [];
+        var usedByPiece = 0;
+        while (gi < groups.length) {
+          var g = groups[gi];
+          if (take.length > 0 && usedByPiece + g.height > rem + 0.5) {
+            break;
+          }
+          take.push(g);
+          usedByPiece += g.height;
+          gi++;
+        }
+        var piece = table.cloneNode(false);
+        if (colgroupClone) {
+          piece.appendChild(colgroupClone.cloneNode(true));
+        }
+        if (theadClone) {
+          piece.appendChild(theadClone.cloneNode(true));
+        }
+        for (var ti = 0; ti < take.length; ti++) {
+          var rows = take[ti].rows;
+          for (var ri = 0; ri < rows.length; ri++) {
+            piece.appendChild(rows[ri]);
+          }
+        }
+        appendNode(current, block.article, piece);
+        current.used += usedByPiece;
+        isFirstPiece = false;
+        if (gi < groups.length) {
+          current = null;
+        }
+      }
+      return true;
+    }
+
+    var bi = 0;
+    for (; bi < blocks.length; bi++) {
+      if (hitPageLimit) {
+        break;
+      }
+      var block = blocks[bi];
+      var el = block.el;
+      if (block.tableInfo && placeTable(block)) {
+        continue;
+      }
+      if (current && current.used > 0 && current.used + block.extent > avail + 0.5) {
+        current = null;
+      }
+      if (!current) {
+        current = newPage();
+        if (!current) {
+          break;
+        }
+        current.used = block.marginTop || 0;
+      }
+      appendNode(current, block.article, el);
+      current.used += block.extent;
+    }
+
+    // 触发页数上限时，剩余块全部挂到最后一页（宁可溢出也不丢内容）
+    if (bi < blocks.length) {
+      var overflowPage = current || { section: result[result.length - 1], articles: new Map(), used: 0, footer: footer };
+      for (; bi < blocks.length; bi++) {
+        if (blocks[bi].el.parentNode && blocks[bi].el.isConnected) {
+          continue;
+        }
+        appendNode(overflowPage, blocks[bi].article, blocks[bi].el);
+      }
+    }
+
+    if (result.length === 0) {
+      return null;
+    }
+    if (others.length) {
+      var tailPage = result[result.length - 1];
+      var anchor = (tailPage === section) ? footer : tailPage.firstChild;
+      for (var o = 0; o < others.length; o++) {
+        tailPage.insertBefore(others[o], anchor && anchor.parentNode === tailPage ? anchor : null);
+      }
+    }
+    return result;
+  }
+
+  function paginateContainer(root) {
+    var started = performance.now();
+    var sections = Array.prototype.slice.call(root.querySelectorAll("section.docx"));
+    if (!sections.length) {
+      paginateMs = 0;
+      window.__wfpPaginateMs = 0;
+      return;
+    }
+    var produced = [];
+    var changed = false;
+    for (var i = 0; i < sections.length; i++) {
+      var split = null;
+      try {
+        split = paginateSection(sections[i]);
+      } catch (err) {
+        split = null;
+      }
+      if (split) {
+        changed = true;
+        for (var j = 0; j < split.length; j++) {
+          produced.push(split[j]);
+        }
+      } else {
+        produced.push(sections[i]);
+      }
+    }
+    if (changed) {
+      var parent = sections[0].parentNode;
+      var nextAnchor = sections[sections.length - 1].nextSibling;
+      for (var s = 0; s < sections.length; s++) {
+        if (sections[s].parentNode === parent) {
+          parent.removeChild(sections[s]);
+        }
+      }
+      var frag = document.createDocumentFragment();
+      for (var p = 0; p < produced.length; p++) {
+        frag.appendChild(produced[p]);
+      }
+      parent.insertBefore(frag, nextAnchor);
+    }
+    paginateMs = Math.round(performance.now() - started);
+    window.__wfpPaginateMs = paginateMs;
+  }
+
+  async function renderDocx(url, options) {
+    options = options || {};
+    var started = performance.now();
+    try {
+      basePageWidth = 0;
+      paginateMs = 0;
+      window.__wfpPaginateMs = 0;
+      setState("fetching");
+      setStatus("正在加载文档…");
+      var response = await fetch(url);
+      if (!response.ok) {
+        throw new Error("无法读取文档（" + response.status + "）");
+      }
+      var buffer = await response.arrayBuffer();
+      if (!buffer || buffer.byteLength === 0) {
+        throw new Error("文档内容为空");
+      }
+
+      setState("rendering");
+      setStatus("正在渲染页面…");
+      container.innerHTML = "";
+      container.style.zoom = "1";
+      zoom = 1;
+      window.__wfpZoom = 1;
+
+      await docx.renderAsync(buffer, container, null, {
+        className: "docx",
+        inWrapper: true,
+        breakPages: true,
+        ignoreWidth: false,
+        ignoreHeight: false,
+        ignoreFonts: false,
+        ignoreLastRenderedPageBreak: false,
+        renderHeaders: true,
+        renderFooters: true,
+        renderFootnotes: true,
+        renderEndnotes: true,
+        useBase64URL: true,
+        trimXmlDeclaration: true,
+        debug: false
+      });
+
+      paginateContainer(container);
+      enhanceFonts(container);
+      setStatus("");
+      var page = container.querySelector("section.docx");
+      if (page) {
+        basePageWidth = page.offsetWidth / zoom;
+      }
+      window.__wfpRenderMs = Math.round(performance.now() - started);
+      window.__wfpPages = pageCount();
+      setState("done");
+    } catch (error) {
+      var message = error && error.message ? error.message : String(error);
+      setStatus("预览失败：" + message + "\n可点击下方「用系统程序打开」查看原文件。");
+      setState("error:" + message);
+    }
+  }
+
+  window.wfpPreview = {
+    render: renderDocx,
+    setZoom: setZoom,
+    zoomStep: zoomStep,
+    fitWidth: fitWidth,
+    setZoom100: setZoom100,
+    applyTheme: applyTheme,
+    pageCount: pageCount,
+    getState: function () { return state; },
+    getZoom: function () { return zoom; },
+    getRenderMs: function () { return window.__wfpRenderMs || 0; },
+    getPaginateMs: function () { return paginateMs; }
+  };
+  window.__wfpState = state;
+})();
+</script>
+</body>
+</html>

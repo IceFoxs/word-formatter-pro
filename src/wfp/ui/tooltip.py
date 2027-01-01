@@ -227,10 +227,27 @@ class _BubbleTooltipFilter(QObject):
 _filter: Optional[_BubbleTooltipFilter] = None
 
 
+def set_bubble_tooltips_enabled(app: QApplication, enabled: bool) -> None:
+    """Attach/detach the app-level tooltip filter.
+
+    Qt WebEngine is incompatible with Python-level application event filters
+    (it crashes during renderer start-up), so the preview dialog temporarily
+    detaches this filter while its web view is alive.
+    """
+    global _filter
+    if enabled:
+        if _filter is None or _filter.parent() is not app:
+            _filter = _BubbleTooltipFilter(app)
+        if app.property("_wfpBubbleTooltipInstalled"):
+            return
+        app.installEventFilter(_filter)
+        app.setProperty("_wfpBubbleTooltipInstalled", True)
+    elif _filter is not None and _filter.parent() is app:
+        if app.property("_wfpBubbleTooltipInstalled"):
+            app.removeEventFilter(_filter)
+            app.setProperty("_wfpBubbleTooltipInstalled", False)
+
+
 def install_bubble_tooltips(app: QApplication) -> None:
     """Install the bubble tooltip event filter once per application."""
-    global _filter
-    if _filter is not None and _filter.parent() is app:
-        return
-    _filter = _BubbleTooltipFilter(app)
-    app.installEventFilter(_filter)
+    set_bubble_tooltips_enabled(app, True)
