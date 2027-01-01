@@ -16,7 +16,7 @@ from .engine.core import (
     WordProcessor,
 )
 from .platform.config_store import normalize_loaded_config
-from .platform.paths import unique_output_path
+from .platform.paths import formatted_output_stem, unique_output_path
 from .version import APP_NAME, APP_TITLE, __version__
 
 
@@ -64,7 +64,7 @@ def _cmd_format(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     success = skipped = failed = 0
     for idx, source in enumerate(inputs, start=1):
-        target = unique_output_path(out_dir, f"{source.stem}_formatted")
+        target = unique_output_path(out_dir, formatted_output_stem(source.stem))
         print(f"[{idx}/{len(inputs)}] {source.name}")
         processor = WordProcessor(config, log_callback=print)
         try:

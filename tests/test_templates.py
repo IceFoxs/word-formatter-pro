@@ -114,6 +114,8 @@ class TestConfigLocations:
             on_reset_layout=lambda: events.append(("reset", None)),
         )
         dialog.show()
+        # 设置对话框内容底色为 @app_bg，原生标题栏需跟随同色
+        assert dialog.property("wfpTitlebarBg") == "app_bg"
         assert dialog.theme_gallery.current_theme() == "dark_ink"
         assert dialog.help_btn.isEnabled() and dialog.reset_layout_btn.isEnabled()
         dialog.help_btn.click()

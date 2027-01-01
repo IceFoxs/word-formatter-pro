@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QMessageBox,
     QPushButton,
+    QWidget,
 )
 
 from wfp.config import DEFAULT_CONFIG
@@ -445,6 +446,35 @@ class TestProcessingFlows:
         (tmp_path / "demo_formatted_1.docx").write_text("b", encoding="utf-8")
         assert unique_output_path(tmp_path, "demo_formatted").name == "demo_formatted_2.docx"
 
+    def test_formatted_output_stem_never_doubles_suffix(self):
+        from wfp.platform.paths import formatted_output_stem
+
+        assert formatted_output_stem("demo") == "demo_formatted"
+        assert formatted_output_stem("demo_formatted") == "demo_formatted"
+        assert formatted_output_stem("demo_formatted_1") == "demo_formatted"
+        assert formatted_output_stem("demo_formatted_formatted") == "demo_formatted"
+        assert formatted_output_stem("demo_FORMATTED") == "demo_formatted"
+        assert formatted_output_stem("demo_final") == "demo_final_formatted"
+
+    def test_reprocessing_formatted_file_keeps_single_suffix(self, window, ui_home, tmp_path, monkeypatch):
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+        monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: None))
+        source = tmp_path / "demo_formatted.txt"
+        source.write_text("标题\n\n正文内容", encoding="utf-8")
+        window._add_paths([str(source)])
+        window._start_processing()
+        assert _wait_until(lambda: not window.is_processing), "worker did not finish in time"
+        out_dir = ui_home / "Downloads"
+        assert (out_dir / "demo_formatted.docx").exists()
+        assert not (out_dir / "demo_formatted_formatted.docx").exists()
+        from wfp.ui.widgets import FILE_OUTPUT_ROLE, file_detail_text
+
+        item = window.file_list.item(0, 0)
+        output = str(item.data(FILE_OUTPUT_ROLE) or "")
+        assert os.path.basename(output) == "demo_formatted.docx"
+        assert file_detail_text("success", str(source), output, "") == "输出 · demo_formatted.docx"
+
     def test_session_output_dir_override(self, window, tmp_path, monkeypatch):
         custom_dir = tmp_path / "session_out"
         custom_dir.mkdir()
@@ -809,6 +839,9 @@ class TestThemeSwitching:
         assert "QPlainTextEdit#LogView, QPlainTextEdit#AppLogView, QPlainTextEdit#DetailView {\n    background-color: palette(base);" in light_qss
         # 文件表格表头自身透明，否则方形表头会盖住表格顶部圆角与上边框
         assert "QTableWidget#FileTable QHeaderView {\n    background: transparent;\n    border: none;" in light_qss
+        # 选中行用主题浅主色（palette(button)），不再直接压在饱和主色上
+        assert "QTableWidget#FileTable::item:selected {\n    background: palette(button);" in light_qss
+        assert "QListWidget::item:selected {\n    background: palette(button);" in light_qss
         assert "color: palette(text);" in light_qss
         assert "font-family" not in light_qss.split("QWidget {", 1)[1][:120]
         assert "* {" not in light_qss
@@ -839,6 +872,78 @@ class TestThemeSwitching:
         assert light_palette.highlight().color().name() == "#2563eb"
         assert dark_palette.highlight().color().name() == "#4f8ef7"
         assert normalize_theme_mode("DARK") == "dark" and normalize_theme_mode(None) == "light"
+
+    def test_every_theme_palette_selection_and_text_contrast(self, qapp):
+        from PySide6.QtGui import QPalette
+
+        from wfp.ui.theme import THEME_SPECS, build_palette, tokens_for
+
+        def _luminance(hex_color: str) -> float:
+            value = hex_color.lstrip("#")
+            channels = [int(value[i : i + 2], 16) / 255.0 for i in (0, 2, 4)]
+            linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        def _contrast(fg: str, bg: str) -> float:
+            a, b = _luminance(fg), _luminance(bg)
+            hi, lo = max(a, b), min(a, b)
+            return (hi + 0.05) / (lo + 0.05)
+
+        # (前景, 背景, 最低对比度)：正文类按 4.5/7，强调色按 3.0（大号/加粗文字 AA）
+        pairs = (
+            ("text_strong", "surface_alt", 7.0),
+            ("text_strong", "primary_soft_bg", 7.0),
+            ("text_body", "surface", 4.5),
+            ("text", "app_bg", 7.0),
+            ("primary", "surface", 3.0),
+            ("primary", "primary_soft_bg", 3.0),
+        )
+        for spec in THEME_SPECS:
+            tid = spec["id"]
+            tokens = tokens_for(tid)
+            palette = build_palette(tid)
+            # 选中行 / 软底：使用主题浅主色（palette(button)）；高亮仍是主色
+            assert palette.color(QPalette.ColorRole.Button).name().lower() == tokens["primary_soft_bg"].lower(), tid
+            assert palette.color(QPalette.ColorRole.Highlight).name().lower() == tokens["primary"].lower(), tid
+            for fg, bg, minimum in pairs:
+                ratio = _contrast(tokens[fg], tokens[bg])
+                assert ratio >= minimum, f"{tid}: {fg} on {bg} contrast {ratio:.2f} < {minimum}"
+
+    def test_every_theme_status_colors_follow_theme_tokens(self):
+        from wfp.ui.theme import THEME_SPECS, tokens_for
+        from wfp.ui.widgets import _status_accent
+
+        for spec in THEME_SPECS:
+            tokens = tokens_for(spec["id"])
+            # 成功/进行中跟随主题主色，失败跟随主题危险色，避免与主题色系冲突
+            assert _status_accent("success", tokens) == tokens["primary"]
+            assert _status_accent("running", tokens) == tokens["primary"]
+            assert _status_accent("failed", tokens) == tokens["danger"]
+            assert _status_accent("pending", tokens) == tokens["text_faint"]
+
+    def test_every_theme_can_be_applied_without_rebuilding_stylesheet(self, window, qapp):
+        from PySide6.QtGui import QPalette
+
+        from wfp.ui.theme import THEME_SPECS, tokens_for
+
+        app_sheet = qapp.styleSheet()
+        window_sheet = None
+        for spec in THEME_SPECS:
+            tid = spec["id"]
+            window._apply_theme_id(tid)
+            QApplication.processEvents()
+            if window_sheet is None:
+                window_sheet = window.styleSheet()
+                assert window_sheet
+            assert qapp.property("wfpThemeId") == tid
+            assert qapp.property("wfpTheme") == spec["mode"]
+            tokens = tokens_for(tid)
+            assert qapp.palette().color(QPalette.ColorRole.Window).name().lower() == tokens["app_bg"].lower()
+            assert qapp.palette().color(QPalette.ColorRole.AlternateBase).name().lower() == tokens["surface"].lower()
+            assert qapp.palette().color(QPalette.ColorRole.Button).name().lower() == tokens["primary_soft_bg"].lower()
+            # 主题切换只换调色板，不重建样式表
+            assert window.styleSheet() == window_sheet
+            assert qapp.styleSheet() == app_sheet
 
     def test_theme_switch_in_settings_updates_app_and_persists(self, window, ui_home, qapp, monkeypatch):
         from PySide6.QtCore import Qt
@@ -1613,6 +1718,82 @@ class TestFileStatusList:
         assert item.data(FILE_STATUS_ROLE) == "pending"
         assert item.data(FILE_OUTPUT_ROLE) == ""
 
+    def test_row_actions_have_process_detail_remove_buttons(self, window, tmp_path):
+        from wfp.ui.widgets import FILE_STATUS_ROLE
+
+        f1 = tmp_path / "alpha.txt"
+        f2 = tmp_path / "beta.txt"
+        f1.write_text("a", encoding="utf-8")
+        f2.write_text("b", encoding="utf-8")
+        window._add_paths([str(f1), str(f2)])
+        assert window.file_list.columnCount() == 3
+        assert window.file_list.columnWidth(2) >= 120
+        for row in range(2):
+            holder = window.file_list.cellWidget(row, 2)
+            btn_texts = [b.text() for b in holder.findChildren(QPushButton)]
+            assert btn_texts == ["处理", "详情", "移除"]
+            assert all(b.objectName() == "LinkButton" for b in holder.findChildren(QPushButton))
+        # 移除第二行：只移除该文件，第一行保留、原文件仍在磁盘上
+        holder = window.file_list.cellWidget(1, 2)
+        holder.remove_btn.click()
+        QApplication.processEvents()
+        assert window.file_list.count() == 1
+        assert window.file_list.item(0, 0).text() == "alpha.txt"
+        assert f2.exists() and f1.exists()
+        assert window.file_list.item(0, 0).data(FILE_STATUS_ROLE) == "pending"
+
+    def test_single_row_process_only_updates_that_row(self, window, ui_home, tmp_path, monkeypatch):
+        from wfp.ui.widgets import FILE_OUTPUT_ROLE, FILE_STATUS_ROLE
+
+        infos = []
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
+        monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: None))
+        first = tmp_path / "first.txt"
+        second = tmp_path / "second.txt"
+        first.write_text("标题一\n\n正文一", encoding="utf-8")
+        second.write_text("标题二\n\n正文二", encoding="utf-8")
+        window._add_paths([str(first), str(second)])
+
+        holder = window.file_list.cellWidget(1, 2)
+        holder.process_btn.click()
+        assert window.is_processing is True
+        assert holder.process_btn.isEnabled() is False
+        assert _wait_until(lambda: not window.is_processing), "single worker did not finish"
+        QApplication.processEvents()
+
+        row0 = window.file_list.item(0, 0)
+        row1 = window.file_list.item(1, 0)
+        assert row0.data(FILE_STATUS_ROLE) == "pending"
+        assert row1.data(FILE_STATUS_ROLE) == "success"
+        out_dir = ui_home / "Downloads"
+        assert (out_dir / "second_formatted.docx").exists()
+        assert not (out_dir / "first_formatted.docx").exists()
+        output = str(row1.data(FILE_OUTPUT_ROLE) or "")
+        assert os.path.basename(output) == "second_formatted.docx"
+        # 单独处理结束恢复按钮可用、进度到 100，且不弹批量完成提示框
+        assert holder.process_btn.isEnabled() is True
+        assert window.start_btn.isEnabled() is True
+        assert window.progress_bar.value() == 100
+        assert not any("处理完成" in str(a) for a in infos)
+        log_text = window.log_view.toPlainText()
+        assert "单独处理" in log_text and "单独处理完成" in log_text
+
+    def test_batch_processing_disables_row_action_buttons(self, window, ui_home, tmp_path, monkeypatch):
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+        src = tmp_path / "batch.txt"
+        src.write_text("标题\n\n正文", encoding="utf-8")
+        window._add_paths([str(src)])
+        window._start_processing()
+        holder = window.file_list.cellWidget(0, 2)
+        assert holder.process_btn.isEnabled() is False
+        assert holder.remove_btn.isEnabled() is False
+        assert _wait_until(lambda: not window.is_processing), "worker did not finish"
+        QApplication.processEvents()
+        assert holder.process_btn.isEnabled() is True
+        assert holder.remove_btn.isEnabled() is True
+
 
 class TestFileDetailDialog:
     def test_success_dialog_shows_rows_actions_and_copy(self, qapp, tmp_path):
@@ -1636,6 +1817,8 @@ class TestFileDetailDialog:
         )
         assert dlg.objectName() == "FileDetailDialog"
         assert dlg.status_pill.status() == "success"
+        # 标题栏与对话框内容使用同一主题底色（surface），避免出现色差
+        assert dlg.property("wfpTitlebarBg") == "surface"
 
         paths = [w for w in dlg.findChildren(ElidedLabel) if w.objectName() == "DetailPath"]
         assert [w.fullText() for w in paths] == [str(src), str(out)]
@@ -1707,6 +1890,32 @@ class TestFileDetailDialog:
         window._show_file_detail(str(src))
         assert seen["name"] == "示例.docx"
         assert seen["status"] == "pending"
+
+    def test_titlebar_matches_dialog_surface_for_every_theme(self, qapp, tmp_path):
+        from wfp.ui.detail_dialog import FileDetailDialog
+        from wfp.ui.theme import _titlebar_colors, tokens_for
+        from wfp.ui.theme_presets import THEME_SPECS
+
+        detail = FileDetailDialog(
+            None, name="样例.docx", path=str(tmp_path / "样例.docx"), status="pending"
+        )
+        plain_dialog = QDialog()
+        message_box = QMessageBox()
+        input_dialog = QInputDialog()
+        plain_window = QWidget()
+        # 弹框底色是 QSS 的 @surface，标题栏默认跟随；非弹框窗口保持 app_bg
+        popups = [detail, plain_dialog, message_box, input_dialog]
+        for spec in THEME_SPECS:
+            tid = spec["id"]
+            tokens = tokens_for(tid)
+            for popup in popups:
+                bg, fg = _titlebar_colors(popup, tid)
+                assert bg == tokens["surface"], (tid, type(popup).__name__)
+                assert fg == tokens["text_strong"], tid
+            bg, _ = _titlebar_colors(plain_window, tid)
+            assert bg == tokens["app_bg"], tid
+        for widget in (*popups, plain_window):
+            widget.deleteLater()
 
 
 class TestProcessorTabs:

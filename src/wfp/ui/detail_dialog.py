@@ -136,6 +136,8 @@ class FileDetailDialog(QDialog):
     ):
         super().__init__(parent)
         self.setObjectName("FileDetailDialog")
+        # 原生标题栏用与对话框内容相同的主题底色（surface），避免标题栏与内容出现色差
+        self.setProperty("wfpTitlebarBg", "surface")
         self.setWindowTitle("处理详情")
         self._path = path
         self._output = output

@@ -200,6 +200,8 @@ class SettingsDialog(QDialog):
         self._releases_requested = False
 
         self.setObjectName("SettingsDialog")
+        # 设置对话框内容底色为 @app_bg，原生标题栏跟随同色
+        self.setProperty("wfpTitlebarBg", "app_bg")
         self.setWindowTitle("设置")
         self.setMinimumSize(1000, 680)
         self.resize(1120, 780)

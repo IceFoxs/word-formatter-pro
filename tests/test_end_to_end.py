@@ -517,6 +517,12 @@ class TestCli:
         assert (out_dir / "cli_input_formatted_1.docx").exists()
         assert target.read_bytes() == first_bytes
 
+        # Feeding an already formatted output back in must not stack `_formatted`.
+        code = cli.main(["format", str(out_dir / "cli_input_formatted_1.docx"), "-o", str(out_dir)])
+        assert code == 0
+        assert (out_dir / "cli_input_formatted_2.docx").exists()
+        assert not (out_dir / "cli_input_formatted_formatted.docx").exists()
+
     def test_cli_version(self, capsys):
         from wfp import cli, version
 

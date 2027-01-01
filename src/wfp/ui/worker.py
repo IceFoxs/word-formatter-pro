@@ -11,7 +11,7 @@ from typing import Callable, List, Optional
 from PySide6.QtCore import QObject, Signal
 
 from ..engine.core import LegacyConversionUnavailable, WordProcessor
-from ..platform.paths import unique_output_path
+from ..platform.paths import formatted_output_stem, unique_output_path
 from ..engine.legacy import (
     WPSAppManager,
     initialize_com_for_thread,
@@ -43,6 +43,7 @@ class FormatWorker(QObject):
         text_content: Optional[str] = None,
         output_path: Optional[str] = None,
         font_resolver: Optional[Callable[[str], Optional[str]]] = None,
+        single_mode: bool = False,
     ):
         super().__init__()
         self.config = config
@@ -52,6 +53,7 @@ class FormatWorker(QObject):
         self.text_content = text_content or ""
         self.output_path = output_path
         self.font_resolver = font_resolver
+        self.single_mode = single_mode
         self._thread: Optional[threading.Thread] = None
         self._file_log_buffer: Optional[list] = None
 
@@ -101,8 +103,8 @@ class FormatWorker(QObject):
             try:
                 try:
                     self._log(f"\n--- 开始处理文件 {i}/{total}: {base_name} ---")
-                    output_name = os.path.splitext(base_name)[0]
-                    output_path = unique_output_path(self.output_dir, f"{output_name}_formatted")
+                    output_name = formatted_output_stem(os.path.splitext(base_name)[0])
+                    output_path = unique_output_path(self.output_dir, output_name)
                     processor.format_document(input_path, str(output_path))
                     self._log(f"✓ 文件处理成功，已保存至: {output_path}")
                     success_count += 1
@@ -144,9 +146,15 @@ class FormatWorker(QObject):
                 self._file_log_buffer = None
                 processor._cleanup_temp_files()
 
-        summary_message = (
-            f"批量处理完成！\n\n成功: {success_count}个\n跳过: {skipped_count}个\n失败: {fail_count}个"
-        )
+        if self.single_mode:
+            summary_message = (
+                f"单独处理完成：{os.path.basename(self.files[0]) if self.files else ''}\n\n"
+                f"成功: {success_count}个\n跳过: {skipped_count}个\n失败: {fail_count}个"
+            )
+        else:
+            summary_message = (
+                f"批量处理完成！\n\n成功: {success_count}个\n跳过: {skipped_count}个\n失败: {fail_count}个"
+            )
         if fail_count > 0:
             summary_message += "\n\n失败详情请查看日志窗口。"
         self.progress.emit(

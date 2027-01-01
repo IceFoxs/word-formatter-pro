@@ -531,15 +531,13 @@ def _is_dark_theme(tokens: dict) -> bool:
 
 
 def _status_accent(status: str, tokens: dict) -> str:
-    dark = _is_dark_theme(tokens)
-    if status == "success":
-        return "#4ADE80" if dark else "#16A34A"
+    """状态强调色：成功/进行中跟随主题主色，失败/跳过保留语义色。"""
+    if status in ("success", "running"):
+        return tokens.get("primary", "#16A34A")
     if status == "failed":
-        return "#F87171" if dark else QColor(tokens.get("danger", "#DC2626")).name()
+        return tokens.get("danger", "#DC2626")
     if status == "skipped":
-        return "#FBBF24" if dark else "#D97706"
-    if status == "running":
-        return tokens.get("primary", "#2563EB")
+        return "#FBBF24" if _is_dark_theme(tokens) else "#D97706"
     return tokens.get("text_faint", "#94A3B8")
 
 
@@ -576,12 +574,6 @@ class FileNameDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
 
         rect = QRectF(option.rect)
-        selected = bool(option.state & QStyle.StateFlag.State_Selected)
-        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        if selected:
-            painter.fillRect(rect, QColor(148, 163, 184, 56))
-        elif hovered:
-            painter.fillRect(rect, QColor(148, 163, 184, 36))
 
         name = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         status = str(index.data(FILE_STATUS_ROLE) or "pending")
@@ -609,7 +601,6 @@ class FileNameDelegate(QStyledItemDelegate):
         detail_color = QColor(tokens.get("text_muted", "#64748B"))
         if status in ("success", "failed", "skipped"):
             detail_color = QColor(_status_accent(status, tokens))
-            detail_color.setAlpha(215)
         detail_rect = QRectF(left, rect.top() + 26.0, width, fm_small.height() + 2)
         painter.setPen(detail_color)
         painter.setFont(small_font)
@@ -685,7 +676,7 @@ class DividerSplitter(QSplitter):
 
 
 class FileTableWidget(QTableWidget):
-    """Queued-file table: 文档 | 状态 | 输出 / 说明 | 操作（详情按钮）。
+    """Queued-file table: 文档 | 状态 | 操作（处理 / 详情）。
 
     Keeps a tiny compatibility surface for the old list widget (``count()``,
     ``item(row)``, ``clear()``) so existing call sites stay simple.
@@ -707,7 +698,7 @@ class FileTableWidget(QTableWidget):
         header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
         self.setColumnWidth(1, 70)
-        self.setColumnWidth(2, 60)
+        self.setColumnWidth(2, 132)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

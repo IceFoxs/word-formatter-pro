@@ -10,7 +10,7 @@ from typing import Dict, Optional
 from PySide6.QtCore import QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
@@ -80,6 +80,11 @@ QPushButton#LinkButton:pressed {
 QPushButton#LinkButton:disabled {
     color: @text_faint;
     background: transparent;
+}
+/* 文件表格操作列（处理 / 详情 / 移除）：按钮更紧凑，三枚可并排放下 */
+QTableWidget#FileTable QPushButton#LinkButton {
+    padding: 3px 5px;
+    font-size: 12px;
 }
 QPushButton#IconButton {
     background: transparent;
@@ -1054,18 +1059,18 @@ _QSS_TOKEN_MAP: Dict[str, str] = {
     "primary": "palette(highlight)",
     "primary_hover": "palette(link)",
     "primary_pressed": "palette(link-visited)",
-    "primary_soft_bg": "rgba(148, 163, 184, 0.16)",
+    "primary_soft_bg": "palette(button)",
     "primary_soft_hover": "rgba(148, 163, 184, 0.12)",
     "primary_soft_pressed": "rgba(148, 163, 184, 0.22)",
     "primary_soft_border": "rgba(148, 163, 184, 0.40)",
-    "primary_soft2_bg": "rgba(148, 163, 184, 0.20)",
+    "primary_soft2_bg": "palette(button)",
     "primary_soft3_bg": "rgba(148, 163, 184, 0.10)",
     "primary_soft4_bg": "rgba(148, 163, 184, 0.24)",
-    "badge_bg": "rgba(148, 163, 184, 0.18)",
+    "badge_bg": "palette(button)",
     "badge_hover_text": "#FFFFFF",
     "selection_bg": "rgba(148, 163, 184, 0.30)",
     "selection_text": "palette(text)",
-    "combo_sel_bg": "rgba(148, 163, 184, 0.22)",
+    "combo_sel_bg": "palette(button)",
     "combo_sel_text": "palette(text)",
     "input_focus_bg": "palette(alternate-base)",
     "tab_track": "palette(midlight)",
@@ -1101,7 +1106,7 @@ _QSS_TOKEN_MAP: Dict[str, str] = {
     "tooltip_bg": "#0B1220",
     "tooltip_text": "#E2E8F0",
     "tooltip_border": "#334155",
-    "template_bar_bg": "rgba(148, 163, 184, 0.10)",
+    "template_bar_bg": "palette(button)",
     "template_bar_border": "rgba(148, 163, 184, 0.30)",
     "template_combo_bg": "palette(alternate-base)",
     "template_combo_border": "rgba(148, 163, 184, 0.40)",
@@ -1187,7 +1192,7 @@ def build_palette(theme: str = "light") -> QPalette:
     palette.setColor(QPalette.ColorRole.Base, QColor(t["surface_alt"]))
     palette.setColor(QPalette.ColorRole.AlternateBase, QColor(t["surface"]))
     palette.setColor(QPalette.ColorRole.Text, QColor(t["text_strong"]))
-    palette.setColor(QPalette.ColorRole.Button, QColor(t["surface"]))
+    palette.setColor(QPalette.ColorRole.Button, QColor(t["primary_soft_bg"]))
     palette.setColor(QPalette.ColorRole.ButtonText, QColor(t["text_button"]))
     palette.setColor(QPalette.ColorRole.BrightText, QColor(t["text_label"]))
     palette.setColor(QPalette.ColorRole.Light, QColor(t["text_muted"]))
@@ -1365,7 +1370,11 @@ def _apply_windows_titlebar(window: QWidget, mode: str, bg_hex: str, fg_hex: str
 def _titlebar_colors(window: QWidget, theme: str):
     tokens = tokens_for(theme)
     token_name = window.property("wfpTitlebarBg")
-    bg = tokens.get(str(token_name), tokens["app_bg"]) if token_name else tokens["app_bg"]
+    if not token_name:
+        # 弹框（QDialog / QMessageBox / QInputDialog / 非原生 QFileDialog）的
+        # QSS 背景统一为 @surface；未显式指定时标题栏跟随对话框内容底色。
+        token_name = "surface" if isinstance(window, QDialog) else "app_bg"
+    bg = tokens.get(str(token_name), tokens["app_bg"])
     return bg, tokens["text_strong"]
 
 

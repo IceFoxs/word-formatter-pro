@@ -944,6 +944,7 @@ class MainWindow(QMainWindow):
     def _show_help_window(self, parent: Optional[QWidget] = None) -> None:
         anchor = parent if isinstance(parent, QWidget) else self
         dialog = QDialog(anchor)
+        dialog.setProperty("wfpTitlebarBg", "surface")
         dialog.setWindowTitle("使用说明")
         dialog.resize(660, 680)
         layout = QVBoxLayout(dialog)
@@ -1078,22 +1079,64 @@ class MainWindow(QMainWindow):
         self.file_list.setItem(row, 0, name_item)
         status_item = QTableWidgetItem(FILE_STATUS_TEXT["pending"])
         self.file_list.setItem(row, 1, status_item)
-        self.file_list.setCellWidget(row, 2, self._build_detail_button(path))
+        self.file_list.setCellWidget(row, 2, self._build_row_actions(path))
         self._apply_row_state(row, "pending", "", "", "")
 
-    def _build_detail_button(self, path: str) -> QWidget:
+    def _build_row_actions(self, path: str) -> QWidget:
+        """操作列：单独处理 / 查看详情 / 从列表移除（按钮随行，不依赖固定行号）。"""
         holder = QWidget(self.file_list)
+        holder.setObjectName("RowActions")
         layout = QHBoxLayout(holder)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        process_btn = QPushButton("处理", holder)
+        process_btn.setObjectName("LinkButton")
+        process_btn.setFixedHeight(24)
+        process_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        process_btn.setToolTip("仅用当前参数处理这个文档")
+        process_btn.clicked.connect(lambda _=False, p=path: self._process_single_file(p))
+
         btn = QPushButton("详情", holder)
         btn.setObjectName("LinkButton")
         btn.setFixedHeight(24)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.setToolTip("查看该文档的处理详情")
         btn.clicked.connect(lambda _=False, p=path: self._show_file_detail(p))
+
+        remove_btn = QPushButton("移除", holder)
+        remove_btn.setObjectName("LinkButton")
+        remove_btn.setFixedHeight(24)
+        remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        remove_btn.setToolTip("从列表中移除该文档（不删除原文件）")
+        remove_btn.clicked.connect(lambda _=False, p=path: self._remove_file_path(p))
+
+        layout.addWidget(process_btn)
         layout.addWidget(btn)
+        layout.addWidget(remove_btn)
+        holder.process_btn = process_btn
+        holder.remove_btn = remove_btn
         return holder
+
+    def _set_row_actions_enabled(self, enabled: bool) -> None:
+        """批量/单独处理期间禁用每行的「处理」「移除」，避免并发与行变动。"""
+        for row in range(self.file_list.count()):
+            holder = self.file_list.cellWidget(row, 2)
+            if holder is None:
+                continue
+            for name in ("process_btn", "remove_btn"):
+                button = getattr(holder, name, None)
+                if button is not None:
+                    button.setEnabled(enabled)
+
+    def _remove_file_path(self, path: str) -> None:
+        """移除单个文件（只移出列表，不动磁盘上的文件）。"""
+        row = self._find_file_row(path)
+        if row < 0:
+            return
+        self.file_list.removeRow(row)
+        self._update_list_placeholder()
 
     def _apply_row_state(self, row: int, status: str, output: str, message: str, details=None) -> None:
         name_item = self.file_list.item(row, 0)
@@ -1204,6 +1247,9 @@ class MainWindow(QMainWindow):
         output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
         has_output = bool(output) and Path(output).exists()
         menu = RoundedMenu(self)
+        act_process_this = menu.addAction("单独处理该文件")
+        act_process_this.setEnabled(not self.is_processing)
+        act_process_this.triggered.connect(lambda _=False, p=path: self._process_single_file(p))
         act_detail = menu.addAction("查看处理详情…")
         act_detail.triggered.connect(lambda _=False, p=path: self._show_file_detail(p))
         menu.addSeparator()
@@ -1216,7 +1262,10 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         act_reveal = menu.addAction("定位原文档位置")
         act_reveal.triggered.connect(lambda _=False: self._reveal_path(path))
-        act_remove = menu.addAction("从列表移除")
+        act_remove_one = menu.addAction("从列表移除该文件")
+        act_remove_one.setEnabled(not self.is_processing)
+        act_remove_one.triggered.connect(lambda _=False, p=path: self._remove_file_path(p))
+        act_remove = menu.addAction("从列表移除选中项")
         act_remove.triggered.connect(lambda _=False: self._remove_files())
         menu.exec(self.file_list.viewport().mapToGlobal(pos))
 
@@ -1244,6 +1293,80 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     # ------------------------------------------------------------------ processing
+    def _prepare_output_dir(self) -> Optional[Path]:
+        """确认输出目录可用（不存在则创建）；失败时提示并返回 None。"""
+        output_dir_path = self._effective_output_dir()
+        try:
+            if output_dir_path.exists() and not output_dir_path.is_dir():
+                raise NotADirectoryError(f"不是文件夹：{output_dir_path}")
+            output_dir_path.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:  # noqa: BLE001
+            message = f"无法创建或访问输出目录：\n{output_dir_path}\n\n{exc}"
+            self.append_log(f"输出目录不可用：{output_dir_path}（{exc}）")
+            QMessageBox.critical(self, "输出目录不可用", message)
+            return None
+        return output_dir_path
+
+    def _begin_processing_ui(self, output_dir_path: Path, extra_log: Optional[str] = None) -> None:
+        self._clear_log()
+        self.append_log(f"输出目录：{output_dir_path}")
+        if extra_log:
+            self.append_log(extra_log)
+        self.is_processing = True
+        self.start_btn.setEnabled(False)
+        self.start_btn.setText("处理中，请稍候...")
+        self._set_row_actions_enabled(False)
+        self._set_progress(0, "开始处理...")
+
+    def _process_single_file(self, path: str) -> None:
+        """只处理列表中的某一个文件，其它行状态保持不变。"""
+        if self.is_processing:
+            QMessageBox.information(self, "提示", "正在处理中，请稍候...")
+            return
+        row = self._find_file_row(path)
+        if row < 0:
+            return
+        collected_config = self.panel.collect_config()
+        if should_confirm_processing([path]):
+            reply = QMessageBox.question(
+                self,
+                "处理前重要提示",
+                warning_message(),
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Ok,
+            )
+            if reply != QMessageBox.StandardButton.Ok:
+                self.append_log("用户已取消操作。")
+                return
+
+        output_dir_path = self._prepare_output_dir()
+        if output_dir_path is None:
+            return
+
+        self._begin_processing_ui(
+            output_dir_path,
+            f"单独处理：{os.path.basename(path)}",
+        )
+        self._apply_row_state(row, "pending", "", "")
+        self.file_list.viewport().update()
+
+        worker = FormatWorker(
+            collected_config,
+            "files",
+            files=[path],
+            output_dir=str(output_dir_path),
+            font_resolver=self.font_resolver.resolve,
+            single_mode=True,
+        )
+        # worker 里只有 1 个文件（index=0），需要映射回列表中的实际行
+        worker.log.connect(self.append_log)
+        worker.progress.connect(self._set_progress)
+        worker.file_state.connect(lambda data, r=row: self._on_file_state({**data, "index": r}))
+        worker.error.connect(self._on_worker_error)
+        worker.finished.connect(self._restore_after_processing)
+        self.worker = worker
+        worker.start()
+
     def _start_processing(self) -> None:
         if self.is_processing:
             QMessageBox.information(self, "提示", "正在处理中，请稍候...")
@@ -1277,15 +1400,8 @@ class MainWindow(QMainWindow):
                 self.append_log("用户已取消操作。")
                 return
 
-        output_dir_path = self._effective_output_dir()
-        try:
-            if output_dir_path.exists() and not output_dir_path.is_dir():
-                raise NotADirectoryError(f"不是文件夹：{output_dir_path}")
-            output_dir_path.mkdir(parents=True, exist_ok=True)
-        except Exception as exc:  # noqa: BLE001
-            message = f"无法创建或访问输出目录：\n{output_dir_path}\n\n{exc}"
-            self.append_log(f"输出目录不可用：{output_dir_path}（{exc}）")
-            QMessageBox.critical(self, "输出目录不可用", message)
+        output_dir_path = self._prepare_output_dir()
+        if output_dir_path is None:
             return
 
         output_dir = str(output_dir_path)
@@ -1293,15 +1409,8 @@ class MainWindow(QMainWindow):
         if active_tab_index == 1:
             output_path = str(unique_output_path(output_dir_path, "formatted_document"))
 
-        self._clear_log()
-        self.append_log(f"输出目录：{output_dir_path}")
-        if output_path:
-            self.append_log(f"输出文件：{output_path}")
         self._reset_file_states()
-        self.is_processing = True
-        self.start_btn.setEnabled(False)
-        self.start_btn.setText("处理中，请稍候...")
-        self._set_progress(0, "开始处理...")
+        self._begin_processing_ui(output_dir_path, f"输出文件：{output_path}" if output_path else None)
 
         worker = FormatWorker(
             collected_config,
@@ -1336,6 +1445,7 @@ class MainWindow(QMainWindow):
         self.worker = None
         self.start_btn.setEnabled(True)
         self.start_btn.setText("开始处理")
+        self._set_row_actions_enabled(True)
 
     # ------------------------------------------------------------------ close handling
     def showEvent(self, event):  # noqa: N802
