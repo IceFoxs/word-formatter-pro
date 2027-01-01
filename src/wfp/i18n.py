@@ -123,22 +123,39 @@ def _translation_dirs() -> list:
     return [d for d in directories if d]
 
 
-def apply_qt_language(app, language: object):
-    """按界面语言安装或移除 Qt 自带翻译，并同步当前语言缓存。"""
+def apply_qt_language(app, language: object, *, previous: object = None):
+    """按界面语言安装或移除 Qt 自带翻译，同步语言缓存并实时刷新现有界面。
+
+    ``previous`` 为切换前的语言代码；不传时取当前缓存的语言。切换语言时
+    会把已显示在控件上的界面文案就地刷新为新语言，无需重开窗口。
+    """
     from PySide6.QtCore import QTranslator
 
-    set_active_language(language)
-    previous = getattr(app, "_wfp_qt_translator", None)
-    if previous is not None:
-        app.removeTranslator(previous)
+    target = normalize_language(language)
+    previous_code = normalize_language(previous) if previous is not None else current_language()
+    set_active_language(target)
+    previous_translator = getattr(app, "_wfp_qt_translator", None)
+    if previous_translator is not None:
+        app.removeTranslator(previous_translator)
         app._wfp_qt_translator = None
-    name = qt_translation_name(language)
-    if not name:
-        return None
-    translator = QTranslator(app)
-    for directory in _translation_dirs():
-        if translator.load(name, directory):
-            app.installTranslator(translator)
-            app._wfp_qt_translator = translator
-            return translator
-    return None
+    translator = None
+    name = qt_translation_name(target)
+    if name:
+        translator = QTranslator(app)
+        for directory in _translation_dirs():
+            if translator.load(name, directory):
+                app.installTranslator(translator)
+                app._wfp_qt_translator = translator
+                break
+        else:
+            translator = None
+    if previous_code != target:
+        try:
+            from .ui.retranslate import retranslate_application
+
+            retranslate_application(app, previous_code, target)
+        except Exception:  # noqa: BLE001 - 界面刷新失败不应影响语言切换本身
+            import logging
+
+            logging.getLogger(__name__).exception("实时刷新界面文案失败")
+    return translator

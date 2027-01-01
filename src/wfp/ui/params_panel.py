@@ -118,6 +118,8 @@ class ParamsPanel(QWidget):
         row.setSpacing(8)
         self.template_combo = WheelSafeComboBox(bar)
         self.template_combo.setObjectName("TemplateCombo")
+        # 模板名属于用户数据，不随界面语言翻译（首项占位提示由 retranslate_ui 更新）
+        self.template_combo.setProperty("wfpSkipI18nItems", True)
         self.template_combo.setMinimumHeight(34)
         self.template_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.template_combo.setMaxVisibleItems(16)
@@ -478,7 +480,7 @@ class ParamsPanel(QWidget):
 
     # ------------------------------------------------------------------ sections
     def _add_section(self, title: str, help_text: Optional[str]) -> None:
-        section = CollapsibleSection(tr(title), tr(help_text or ""), self._on_help, self.card)
+        section = CollapsibleSection(title, help_text or "", self._on_help, self.card)
         self.sections.append(section)
         self.card.body.addWidget(section)
         # 手动折叠/展开单个分区后同步「全部折叠/展开」按钮图标
@@ -730,6 +732,17 @@ class ParamsPanel(QWidget):
             section.set_expanded(expand)
         self._sync_toggle_sections_button()
         self._log(tr("已展开所有参数分区。") if expand else tr("已折叠所有参数分区。"))
+
+    def retranslate_ui(self, previous=None, language=None) -> None:
+        combo = getattr(self, "template_combo", None)
+        if combo is not None and combo.count() > 0 and combo.itemData(0) is None:
+            block = combo.blockSignals(True)
+            try:
+                combo.setItemText(0, tr("选择配置模板…"))
+            finally:
+                combo.blockSignals(block)
+        self._update_template_save_button()
+        self._sync_toggle_sections_button()
 
     def _sync_toggle_sections_button(self) -> None:
         button = getattr(self, "toggle_sections_btn", None)

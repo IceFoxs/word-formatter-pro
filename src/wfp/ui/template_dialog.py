@@ -652,12 +652,49 @@ class SettingsDialog(QDialog):
         combo.blockSignals(False)
 
     def _on_language_changed(self, code: str) -> None:
+        previous = i18n.current_language()
         normalized = i18n.normalize_language(code)
         config_store.save_language(normalized)
         app = QApplication.instance()
         if app is not None:
-            i18n.apply_qt_language(app, normalized)
+            i18n.apply_qt_language(app, normalized, previous=previous)
+        else:
+            i18n.set_active_language(normalized)
         self._log(tr("界面语言已切换为：{}。").format(i18n.language_label(normalized)))
+
+    def _retranslate_nav_items(self) -> None:
+        labels = {key: label for key, label, _ in self.NAV_ITEMS}
+        keywords = {key: extra for key, _, extra in self.NAV_ITEMS}
+        for row in range(self.nav_list.count()):
+            item = self.nav_list.item(row)
+            if item is None:
+                continue
+            key = item.data(Qt.ItemDataRole.UserRole)
+            if key not in labels:
+                continue
+            label = labels[key]
+            item.setText(tr(label))
+            item.setData(
+                Qt.ItemDataRole.UserRole + 1,
+                " ".join((label, tr(label)) + keywords[key]),
+            )
+        if hasattr(self, "search_edit"):
+            self._on_search_changed(self.search_edit.text())
+
+    def retranslate_ui(self, previous=None, language=None) -> None:
+        self.setWindowTitle(tr("设置"))
+        self._retranslate_nav_items()
+        self._refresh_current_theme_label()
+        if hasattr(self, "output_path_label"):
+            self._refresh_output_path_label()
+        if hasattr(self, "template_path_label"):
+            self._refresh_template_path_label()
+        gallery = getattr(self, "theme_gallery", None)
+        if gallery is not None:
+            gallery.refresh_theme()
+        if getattr(self, "update_manager", None) is not None and previous and language:
+            self.update_manager.retranslate_messages(previous, language)
+        self._rebuild_release_list()
 
     def _on_preview_toggled(self, checked: bool) -> None:
         enabled = bool(checked)
@@ -789,6 +826,8 @@ class SettingsDialog(QDialog):
         left_box.addWidget(list_label)
         self.template_list = QListWidget(page)
         self.template_list.setObjectName("TemplateList")
+        # 模板名称是用户数据，不随界面语言翻译
+        self.template_list.setProperty("wfpSkipI18nItems", True)
         self.template_list.setMinimumWidth(180)
         self.template_list.setMaximumWidth(210)
         self.template_list.currentRowChanged.connect(self._on_selection_changed)

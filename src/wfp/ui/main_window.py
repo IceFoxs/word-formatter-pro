@@ -1007,6 +1007,33 @@ class MainWindow(QMainWindow):
         dialog.exec()
         self.panel.refresh_templates()
 
+    def retranslate_ui(self, previous=None, language=None) -> None:
+        """界面语言切换后刷新主窗口里按当前状态动态拼接的文案。"""
+        self.setWindowTitle(f"{tr(APP_TITLE)} v{__version__}")
+        self._refresh_output_dir_label()
+        self._refresh_theme_icon()
+        self.count_chip.setText(tr("{} 个文件").format(self.file_list.count()))
+        self.start_btn.setText(
+            tr("处理中，请稍候...") if self.is_processing else tr("开始处理")
+        )
+        self.file_list.set_placeholder(tr("可以拖拽文件或文件夹到这里"))
+        self.file_list.retranslate_ui(previous, language)
+        for row in range(self.file_list.count()):
+            path = self._row_file_path(row)
+            name_item = self.file_list.item(row, 0)
+            if name_item is not None:
+                status = str(name_item.data(FILE_STATUS_ROLE) or "pending")
+                status_item = self.file_list.item(row, 1)
+                if status_item is not None:
+                    status_item.setText(tr(FILE_STATUS_TEXT.get(status, status)))
+                self._update_row_tooltip(row)
+            if path:
+                self.file_list.setCellWidget(row, 2, self._build_row_actions(path))
+        if self.is_processing:
+            self._set_row_actions_enabled(False)
+        if previous and language:
+            self.update_manager.retranslate_messages(previous, language)
+
     # ------------------------------------------------------------------ updates
     def _on_update_install_finished(self, result) -> None:
         if result.success:

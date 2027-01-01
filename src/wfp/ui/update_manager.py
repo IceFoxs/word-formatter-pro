@@ -13,7 +13,7 @@ import threading
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from ..i18n import tr
+from ..i18n import current_language, normalize_language, tr
 from ..platform import config_store, updater
 from ..version import __version__
 
@@ -53,6 +53,7 @@ class UpdateManager(QObject):
         self.install_result: Optional[updater.UpdateInstallResult] = None
         self._auto_install_after_download = False
         self._notified_version = ""
+        self._message_language = current_language()
 
         self.auto_check = config_store.load_auto_check_updates()
         self.auto_download = config_store.load_auto_download_updates()
@@ -90,6 +91,32 @@ class UpdateManager(QObject):
     @property
     def has_update(self) -> bool:
         return bool(self.result and self.result.has_update)
+
+    def retranslate_messages(self, previous: object, language: object) -> None:
+        """界面语言切换后，把已缓存的提示消息同步为新语言文本。"""
+        from dataclasses import replace
+
+        from .retranslate import retranslate_text
+
+        prev = normalize_language(previous)
+        target = normalize_language(language)
+        if prev == target:
+            return
+        if normalize_language(self._message_language) != prev:
+            return
+
+        def _translate(text: str) -> str:
+            return retranslate_text(text, prev, target) if text else text
+
+        self.last_error = _translate(self.last_error)
+        self.releases_error = _translate(self.releases_error)
+        if self.result is not None and self.result.message:
+            self.result = replace(self.result, message=_translate(self.result.message))
+        if self.install_result is not None and self.install_result.message:
+            self.install_result = replace(
+                self.install_result, message=_translate(self.install_result.message)
+            )
+        self._message_language = target
 
     def is_busy(self) -> bool:
         return self.checking or self.downloading or self.installing

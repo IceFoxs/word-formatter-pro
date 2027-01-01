@@ -263,3 +263,100 @@ class TestFullUiCatalogCoverage:
             panel.deleteLater()
         finally:
             i18n.set_active_language("zh_CN")
+
+
+class TestLiveLanguageSwitch:
+    """在设置中切换语言后，已打开的界面（主窗口 + 设置窗口）应实时刷新。"""
+
+    def _build(self, qapp, ui_home, monkeypatch):
+        from wfp.config import DEFAULT_CONFIG
+        from wfp.ui.main_window import MainWindow
+        from wfp.ui.template_dialog import SettingsDialog
+
+        # 避免测试期间读写真实配置目录
+        ui_home.mkdir(parents=True, exist_ok=True)
+        (ui_home / "ui.json").write_text('{"language": "zh_CN"}', encoding="utf-8")
+        i18n.reset_language_cache()
+        i18n.set_active_language("zh_CN")
+        window = MainWindow()
+        window.resize(1180, 760)
+        window.show()
+        qapp.processEvents()
+        dialog = SettingsDialog(
+            window.panel.collect_config,
+            window.panel.apply_named_template,
+            window.append_app_log,
+            on_theme_change=window._apply_theme_id,
+            current_theme_provider=window._current_theme_id,
+            installed_fonts=window.installed_fonts,
+            update_manager=window.update_manager,
+            parent=window,
+        )
+        dialog.show()
+        qapp.processEvents()
+        return window, dialog
+
+    def test_switch_to_english_updates_open_windows_immediately(self, qapp, ui_home, monkeypatch):
+        window, dialog = self._build(qapp, ui_home, monkeypatch)
+        try:
+            assert window.start_btn.text() == "开始处理"
+            assert dialog.windowTitle() == "设置"
+            assert dialog.nav_list.item(0).text() == "常规"
+
+            dialog.language_switcher.button("en").click()
+            qapp.processEvents()
+
+            assert window.windowTitle().startswith("Word Formatter Pro")
+            assert window.start_btn.text() == "Start"
+            assert window.count_chip.text() == "0 files"
+            assert window.remove_files_btn.text() == "Remove"
+            assert window.clear_list_btn.text() == "Clear"
+            assert dialog.windowTitle() == "Settings"
+            assert dialog.search_edit.placeholderText() == "Search settings"
+            assert dialog.nav_list.item(0).text() == "General"
+            assert dialog.current_theme_label.fullText().startswith("Current theme: ")
+            assert "宣纸" not in dialog.current_theme_label.fullText()
+            # 参数面板：标签/字号显示译文，字体名仍为原始数据
+            from PySide6.QtWidgets import QLabel
+
+            label_texts = {lbl.text() for lbl in window.panel.findChildren(QLabel)}
+            assert "Heading 1 size" in label_texts
+            assert window.panel.entries["h1_size"].currentText() == "No. 3 (16pt)"
+            assert window.panel.entries["h1_font"].currentText() == "黑体"
+            assert window.panel.sections[0]._title == "Page setup"
+            assert "Language" in {lbl.text() for lbl in dialog.general_page.findChildren(QLabel)}
+            cfg = window.panel.collect_config()
+            assert cfg["h1_size"] == 16
+            assert cfg["h1_font"] == "黑体"
+        finally:
+            dialog.close()
+            window.close()
+            dialog.deleteLater()
+            window.deleteLater()
+            i18n.apply_qt_language(qapp, "zh_CN")
+
+    def test_switch_traditional_and_back_restores_texts(self, qapp, ui_home, monkeypatch):
+        window, dialog = self._build(qapp, ui_home, monkeypatch)
+        try:
+            dialog.language_switcher.button("zh_TW").click()
+            qapp.processEvents()
+            assert dialog.nav_list.item(0).text() == "一般"
+            assert window.start_btn.text() == "開始處理"
+            assert window.panel.entries["h1_size"].currentText() == "三號 (16pt)"
+            assert dialog.windowTitle() == "設定"
+
+            dialog.language_switcher.button("zh_CN").click()
+            qapp.processEvents()
+            assert dialog.nav_list.item(0).text() == "常规"
+            assert window.start_btn.text() == "开始处理"
+            assert window.remove_files_btn.text() == "移除文件"
+            assert window.clear_list_btn.text() == "清空列表"
+            assert window.panel.entries["h1_size"].currentText() == "三号 (16pt)"
+            assert window.panel.sections[0]._title == "页面设置"
+            assert dialog.windowTitle() == "设置"
+        finally:
+            dialog.close()
+            window.close()
+            dialog.deleteLater()
+            window.deleteLater()
+            i18n.apply_qt_language(qapp, "zh_CN")

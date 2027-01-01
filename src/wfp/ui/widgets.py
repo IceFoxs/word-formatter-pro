@@ -269,7 +269,11 @@ class CollapsibleSection(QWidget):
     ):
         super().__init__(parent)
         self.setObjectName("Section")
-        self._title = title
+        self._title_src = title
+        self._help_src = help_text or ""
+        self._on_help_click = on_help_click
+        self._title = tr(title)
+        self._badge: Optional[HelpBadge] = None
         self._expanded = bool(expanded)
 
         root = QVBoxLayout(self)
@@ -292,12 +296,19 @@ class CollapsibleSection(QWidget):
         bar.setObjectName("SectionBar")
         bar.setFixedSize(4, 15)
         row.addWidget(bar)
-        label = QLabel(title, self.header)
+        label = QLabel(self._title, self.header)
         label.setObjectName("SectionTitle")
+        self._title_label = label
         row.addWidget(label)
         if help_text:
-            badge = HelpBadge(help_text, self.header)
-            badge.clicked.connect(lambda: on_help_click(tr("{} - 识别规则").format(title), help_text))
+            badge = HelpBadge(tr(help_text), self.header)
+            badge.clicked.connect(
+                lambda: self._on_help_click(
+                    tr("{} - 识别规则").format(tr(self._title_src)),
+                    tr(self._help_src),
+                )
+            )
+            self._badge = badge
             row.addWidget(badge)
         row.addStretch(1)
         header_layout.addLayout(row)
@@ -330,8 +341,22 @@ class CollapsibleSection(QWidget):
         self._expanded = bool(expanded)
         self.content.setVisible(self._expanded)
         self.caret.setText("▾" if self._expanded else "▸")
+        self._sync_header_texts()
+
+    def _sync_header_texts(self) -> None:
         self.header.setToolTip(tr("点击折叠此分区") if self._expanded else tr("点击展开此分区"))
-        self.header.setAccessibleName(tr("{} - {}").format(self._title, tr("已展开") if self._expanded else tr("已折叠")))
+        self.header.setAccessibleName(
+            tr("{} - {}").format(
+                self._title, tr("已展开") if self._expanded else tr("已折叠")
+            )
+        )
+
+    def retranslate_ui(self, previous=None, language=None) -> None:
+        self._title = tr(self._title_src)
+        self._title_label.setText(self._title)
+        if self._badge is not None:
+            self._badge.setToolTip(tr(self._help_src))
+        self._sync_header_texts()
 
 
 class ToggleSwitch(QAbstractButton):
@@ -729,6 +754,9 @@ class FileTableWidget(QTableWidget):
     def set_placeholder(self, text: str) -> None:
         self._placeholder = text
         self.viewport().update()
+
+    def retranslate_ui(self, previous=None, language=None) -> None:
+        self.setHorizontalHeaderLabels([tr(column) for column in FILE_TABLE_COLUMNS])
 
     # ---- painting (placeholder when empty)
     def paintEvent(self, event) -> None:  # noqa: N802

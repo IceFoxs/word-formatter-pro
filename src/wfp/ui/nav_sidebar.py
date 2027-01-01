@@ -50,6 +50,8 @@ class NavItemButton(QPushButton):
     ):
         super().__init__(parent)
         self.key = key
+        self._title_src = title
+        self._tooltip_src = tooltip or title
         self.title = tr(title)
         self._tooltip = tr(tooltip or title)
         self.icon_name = icon_name
@@ -77,6 +79,11 @@ class NavItemButton(QPushButton):
         self.style().unpolish(self)
         self.style().polish(self)
         self.update()
+
+    def retranslate_ui(self, previous=None, language=None) -> None:
+        self.title = tr(self._title_src)
+        self._tooltip = tr(self._tooltip_src)
+        self.set_collapsed(self._collapsed)
 
     def refresh_icon(self, theme: Optional[str] = None) -> None:
         target = normalize_theme_id(theme or _app_theme_id())
@@ -262,6 +269,17 @@ class NavSidebar(QFrame):
         for button in self._items.values():
             button.refresh_icon(target)
         self.settings_btn.refresh_icon(target)
+
+    def retranslate_ui(self, previous=None, language=None) -> None:
+        self.setUpdatesEnabled(False)
+        try:
+            for button in self._items.values():
+                button.retranslate_ui()
+            self.settings_btn.retranslate_ui()
+            self._sync_toggle_tooltip()
+        finally:
+            self.setUpdatesEnabled(True)
+        self.update()
 
 
 __all__ = [
