@@ -154,6 +154,7 @@ if IS_MAC:
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
             "NSPrincipalClass": "NSApplication",
+            "LSMultipleInstancesProhibited": True,
             "NSHumanReadableCopyright": f"Copyright © 2026 {APP_NAME}",
         },
     )

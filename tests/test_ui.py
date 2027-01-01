@@ -2823,3 +2823,12 @@ class TestDividerSplitter:
         finally:
             window._apply_theme_id("light_snow")
             qapp.processEvents()
+
+
+class TestUpdateQuitFallback:
+    def test_force_exit_calls_os_exit(self, monkeypatch):
+        # 兜底强制退出路径：确保自动更新后旧进程一定退出，重启脚本只启动一个实例
+        calls = []
+        monkeypatch.setattr(mw_module.os, "_exit", lambda code: calls.append(code))
+        MainWindow._force_exit_for_update()
+        assert calls == [0]

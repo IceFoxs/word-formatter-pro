@@ -1438,6 +1438,13 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.quit()
+        # 兜底：若模态对话框等阻塞了退出流程，1.5s 后强制结束旧进程，
+        # 后台重启脚本只会在旧进程退出后启动新实例，避免出现两个图标。
+        QTimer.singleShot(1500, self._force_exit_for_update)
+
+    @staticmethod
+    def _force_exit_for_update() -> None:
+        os._exit(0)
 
     def _reload_config_from_disk(self) -> None:
         config, source = load_initial_config()

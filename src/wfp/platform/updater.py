@@ -687,6 +687,34 @@ def _install_windows(installer: Path) -> UpdateInstallResult:
     return UpdateInstallResult(True, tr("安装程序已启动，软件将自动完成更新并重新启动。"))
 
 
+def _spawn_macos_relaunch(target: Path, wait_pid: Optional[int] = None) -> None:
+    """Relaunch the updated app *after* the current process has exited.
+
+    Previously the updater ran ``open -n <app>`` straight away while the old
+    process was still alive: ``-n`` forces a second instance, so for a moment
+    two copies ran from the same bundle and macOS showed two Dock icons (the
+    old one lingering from a bundle that had already been replaced/deleted).
+
+    A detached shell now waits for the current PID to disappear and only then
+    opens the freshly installed bundle, so exactly one process / Dock tile
+    exists at any time.
+    """
+    pid = int(wait_pid if wait_pid is not None else os.getpid())
+    script = (
+        'i=0; while kill -0 "$1" 2>/dev/null && [ "$i" -lt 150 ]; do '
+        'sleep 0.2; i=$((i + 1)); done; '
+        'sleep 0.2; exec open -n "$2"'
+    )
+    subprocess.Popen(
+        ["/bin/sh", "-c", script, "wfp-relaunch", str(pid), str(target)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        start_new_session=True,
+    )
+
+
 def _install_macos(
     dmg_path: Path,
     app_path: Optional[Path] = None,
@@ -740,11 +768,11 @@ def _install_macos(
         if moved_old:
             shutil.rmtree(backup, ignore_errors=True)
         if relaunch:
-            subprocess.Popen(
-                ["open", "-n", str(target)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
+            try:
+                _spawn_macos_relaunch(target)
+            except OSError:
+                # 安装本身已完成，重启失败时用户可手动重新打开应用。
+                pass
         return UpdateInstallResult(True, tr("更新已完成，软件正在重新启动…"))
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or "").strip() if isinstance(exc.stderr, str) else ""

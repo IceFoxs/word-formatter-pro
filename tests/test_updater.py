@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from urllib import error
 
 import pytest
@@ -570,11 +571,32 @@ class TestDownloadAndInstall:
         assert result.success is True
         assert (target / "new.txt").read_text(encoding="utf-8") == "new"
         assert not (target / "old.txt").exists()
-        assert launched == [["open", "-n", str(target)]]
+        assert len(launched) == 1
+        assert launched[0][:2] == ["/bin/sh", "-c"]
+        # 先等待旧进程退出，再打开新安装的 bundle，避免出现两个 Dock 图标
+        assert "kill -0" in launched[0][2]
+        assert "open -n" in launched[0][2]
+        assert launched[0][-2:] == [str(os.getpid()), str(target)]
         assert not dmg.exists()
         assert any(a[:2] == ["hdiutil", "detach"] for a in runs)
         backup = target.with_name(target.name + ".backup")
         assert not backup.exists()
+
+    def test_relaunch_helper_waits_for_pid_and_is_detached(self, monkeypatch, tmp_path):
+        calls = []
+
+        def fake_popen(args, **kwargs):
+            calls.append((args, kwargs))
+            return object()
+
+        monkeypatch.setattr(updater.subprocess, "Popen", fake_popen)
+        target = tmp_path / "App.app"
+        updater._spawn_macos_relaunch(target, wait_pid=4321)
+        args, kwargs = calls[0]
+        assert args[:3] == ["/bin/sh", "-c", args[2]]
+        assert args[-2:] == ["4321", str(target)]
+        assert kwargs["start_new_session"] is True
+        assert kwargs["stdin"] == updater.subprocess.DEVNULL
 
     def test_install_macos_reports_failure(self, monkeypatch, tmp_path):
         dmg = tmp_path / "app.dmg"
