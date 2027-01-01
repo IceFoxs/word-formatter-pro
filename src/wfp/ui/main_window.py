@@ -803,8 +803,8 @@ class MainWindow(QMainWindow):
         icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
         button.setIcon(icon)
 
-    def _refresh_theme_icon(self, mode: Optional[str] = None) -> None:
-        """Render the colored sun/moon SVG icon (keep its own colors, no tinting)."""
+    def _refresh_theme_icon(self, mode: Optional[str] = None, theme: Optional[str] = None) -> None:
+        """Render the sun/moon SVG tinted with the active theme accent color."""
         button = getattr(self, "theme_btn", None)
         if button is None:
             return
@@ -814,11 +814,16 @@ class MainWindow(QMainWindow):
         tip = "切换为深色模式" if target == "light" else "切换为浅色模式"
         button.setToolTip(tip)
         button.setAccessibleDescription(tip)
+        tokens = tokens_for(normalize_theme_id(theme or self._current_theme_id()))
         ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
-        pixmap = render_svg_pixmap(icon_name, 20, 20, ratio)
+        normal = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["primary"])
+        hover = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["primary_hover"])
+        disabled = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["text_disabled"])
         icon = QIcon()
-        for qicon_mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
-            icon.addPixmap(pixmap, qicon_mode, QIcon.State.Off)
+        icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Active, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Selected, QIcon.State.Off)
+        icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
         button.setIcon(icon)
 
     def _init_theme_actions(self) -> None:
@@ -890,7 +895,7 @@ class MainWindow(QMainWindow):
         target_mode = theme_mode(target)
         self.panel.refresh_theme()
         self._refresh_settings_icon(target)
-        self._refresh_theme_icon(target_mode)
+        self._refresh_theme_icon(target_mode, target)
         self.nav_sidebar.refresh_theme(target)
         if self.window_controls is not None:
             self.window_controls.refresh_theme()

@@ -1098,6 +1098,39 @@ class TestThemeSwitching:
         QApplication.processEvents()
         assert window._current_theme_mode() == start
 
+    def test_theme_toggle_icon_follows_theme_accent(self, window):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QColor, QIcon, QImage
+
+        from wfp.ui.theme import tokens_for
+        from wfp.ui.theme_presets import THEME_SPECS
+
+        button = window.theme_btn
+        for spec in THEME_SPECS:
+            tid = spec["id"]
+            window._refresh_theme_icon(spec["mode"], tid)
+            pixmap = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Normal, QIcon.State.Off)
+            image = pixmap.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+            solid = {
+                QColor(image.pixel(x, y)).name().lower()
+                for x in range(image.width())
+                for y in range(image.height())
+                if QColor.fromRgba(image.pixel(x, y)).alpha() >= 250
+            }
+            assert solid == {tokens_for(tid)["primary"].lower()}, (tid, solid)
+        # 悬停态使用主题 primary_hover
+        window._refresh_theme_icon("dark", "dark_ink")
+        hover = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Active, QIcon.State.Off)
+        hover_image = hover.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+        hover_colors = {
+            QColor(hover_image.pixel(x, y)).name().lower()
+            for x in range(hover_image.width())
+            for y in range(hover_image.height())
+            if QColor.fromRgba(hover_image.pixel(x, y)).alpha() >= 250
+        }
+        assert hover_colors == {tokens_for("dark_ink")["primary_hover"].lower()}
+        window._refresh_theme_icon()
+
     def test_custom_titlebar_window_controls_and_edges(self, window):
         from PySide6.QtCore import QPoint, Qt
         from PySide6.QtWidgets import QLabel

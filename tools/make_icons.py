@@ -193,17 +193,17 @@ NAV_ICON_SVGS = {
   <path d="M13.5 9.2L16.8 12l-3.3 2.8"/>
 </svg>
 """,
-    # 顶栏主题切换按钮:彩色 SVG 原色渲染(不随主题染色)
+    # 顶栏主题切换按钮：单色 SVG 蒙版，运行时按主题 token（primary）染色
     "theme_sun.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <circle cx="12" cy="12" r="4.6" fill="#FBBF24"/>
-  <g stroke="#F59E0B" stroke-width="2.2" stroke-linecap="round">
+  <circle cx="12" cy="12" r="4.6" fill="#000000"/>
+  <g stroke="#000000" stroke-width="2.2" stroke-linecap="round" stroke-opacity="0.72">
     <path d="M12 3.4v2.2M12 18.4v2.2M3.4 12h2.2M18.4 12h2.2M5.9 5.9l1.6 1.6M16.5 16.5l1.6 1.6M18.1 5.9l-1.6 1.6M7.5 16.5l-1.6 1.6"/>
   </g>
 </svg>
 """,
     "theme_moon.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
-  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="#6E7FE6"/>
-  <circle cx="17.2" cy="5.4" r="1.1" fill="#A5B0F5"/>
+  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" fill="#000000"/>
+  <circle cx="17.2" cy="5.4" r="1.1" fill="#000000" fill-opacity="0.55"/>
 </svg>
 """,
 }
