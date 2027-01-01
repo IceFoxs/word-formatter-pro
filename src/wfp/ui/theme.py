@@ -1391,6 +1391,7 @@ def _apply_macos_titlebar(window: QWidget, bg_hex: str, mode: str = "light") -> 
                     "setStyleMask:",
                     ctypes.c_ulong(int(style) | full_size_content),
                 )
+            _install_macos_style_guard(ns_window)
         _objc_send(ns_window, "invalidateShadow", restype=ctypes.c_void_p)
     except Exception:
         pass
@@ -1417,6 +1418,67 @@ def macos_unified_titlebar_lost(window: QWidget) -> bool:
         return not (int(style) & (1 << 15))
     except Exception:
         return False
+
+
+_NS_FULL_SCREEN_STYLE_MASK = 1 << 14
+_NS_FULL_SIZE_CONTENT_STYLE_MASK = 1 << 15
+_STYLE_GUARD = {"installed": False, "target": None, "orig": None, "callback": None}
+
+
+def _install_macos_style_guard(ns_window) -> None:
+    """让主窗口在非全屏状态下始终保持 fullSizeContentView 样式掩码。
+
+    Qt / AppKit 在退出全屏以及随后的窗口状态恢复中会把 window 的 styleMask
+    重置成普通样式，导致原生红黄绿按钮短暂回到独立的系统标题栏、再被
+    我们重新补回一体化标题栏，视觉上红绿灯会闪动、窗口高度也会抖动。
+    这里仅对目标 NSWindow 的 setStyleMask: 做一次透传加固：新掩码不含
+    全屏位时自动补上 fullSizeContentView，退出全屏全过程保持一体化标题栏；
+    其他窗口（对话框等）原样透传不受影响。
+    """
+    if _native_platform() != "cocoa":
+        return
+    try:
+        import ctypes
+
+        lib = _objc_bindings()
+        lib.class_getInstanceMethod.restype = ctypes.c_void_p
+        lib.class_getInstanceMethod.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.method_getImplementation.restype = ctypes.c_void_p
+        lib.method_getImplementation.argtypes = [ctypes.c_void_p]
+        lib.method_setImplementation.restype = ctypes.c_void_p
+        lib.method_setImplementation.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.object_getClass.restype = ctypes.c_void_p
+        lib.object_getClass.argtypes = [ctypes.c_void_p]
+
+        guard = _STYLE_GUARD
+        guard["target"] = int(ns_window)
+        if guard["installed"]:
+            return
+        cls = lib.object_getClass(ctypes.c_void_p(int(ns_window)))
+        selector = lib.sel_registerName(b"setStyleMask:")
+        method = lib.class_getInstanceMethod(cls, selector)
+        if not method:
+            return
+        old_imp = lib.method_getImplementation(method)
+        imp_type = ctypes.CFUNCTYPE(
+            None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong
+        )
+
+        def hook(self_ptr, sel_ptr, mask):
+            value = int(mask)
+            if int(self_ptr) == guard["target"] and not (
+                value & _NS_FULL_SCREEN_STYLE_MASK
+            ):
+                value |= _NS_FULL_SIZE_CONTENT_STYLE_MASK
+            guard["orig"](self_ptr, sel_ptr, value)
+
+        callback = imp_type(hook)
+        guard["orig"] = imp_type(old_imp)
+        guard["callback"] = callback
+        lib.method_setImplementation(method, ctypes.cast(callback, ctypes.c_void_p))
+        guard["installed"] = True
+    except Exception:
+        pass
 
 
 def _apply_windows_titlebar(window: QWidget, mode: str, bg_hex: str, fg_hex: str) -> None:
