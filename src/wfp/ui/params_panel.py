@@ -73,8 +73,12 @@ class ParamsPanel(QWidget):
         self.installed_fonts = list(installed_fonts or [])
         self.entries: Dict[str, QWidget] = {}
         self.checks: Dict[str, QCheckBox] = {}
-        self._grid_row = 0
         self.sections: List[CollapsibleSection] = []
+        # 自适应网格：记录每个分区的控件规格，按面板宽度在 3 组 / 2 组 / 1 组每行之间切换
+        self._section_specs: List[tuple] = []
+        self._grid_pairs = 3
+        self._wide_threshold = 580
+        self._narrow_threshold = 460
         self._templates: List[dict] = []
         self._template_refreshing = False
         self._suspend_autosave = False
@@ -245,6 +249,7 @@ class ParamsPanel(QWidget):
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        # 任何宽度都不显示横向滚动条：面板变窄时网格自动降到 2 组 / 1 组布局
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget()
         content.setObjectName("ScrollContent")
@@ -278,6 +283,20 @@ class ParamsPanel(QWidget):
         self.card.body.addLayout(header)
 
         self._build_sections()
+        # 依次测量 3 组 / 2 组布局所需的最小面板宽度（最宽网格 + 卡片内边距 + 右留白 +
+        # 纵向滚动条占位）；低于 2 组阈值时降到 1 组布局，任何宽度都不需要横向滚动条
+        card_margins = self.card.layout().contentsMargins() if self.card.layout() else None
+        card_padding = (card_margins.left() + card_margins.right()) if card_margins else 32
+        extra = 8 + 18  # content 右侧留白 + 纵向滚动条占位
+        self._apply_section_layout(3)
+        grid_wide = self._grid_min_width()
+        self._apply_section_layout(2)
+        grid_narrow = self._grid_min_width()
+        self._apply_section_layout(3)
+        # 3 组布局需要每个控件列都放得下完整字体名/字号（约 140px），因此设置较高阈值；
+        # 2 组布局加上 16px 余量，避免窄边界上标签被截字
+        self._wide_threshold = max(840, grid_wide + card_padding + extra + 80)
+        self._narrow_threshold = grid_narrow + card_padding + extra + 16
         self._sync_toggle_sections_button()
 
         # 底部状态栏与「恢复内置默认」固定在面板底部，不随参数滚动
@@ -347,24 +366,25 @@ class ParamsPanel(QWidget):
             return presets + [SEPARATOR_TEXT] + extras
         return presets
 
-    def _add_label(self, text: str, row: int, col: int) -> QLabel:
+    def _make_label(self, text: str) -> QLabel:
         label = QLabel(text, self.card)
         label.setObjectName("FieldLabel")
         label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        self.grid.addWidget(label, row, col)
         return label
 
-    def _add_entry(self, label: str, key: str, row: int, col: int) -> QLineEdit:
-        self._add_label(label, row, col)
-        edit = QLineEdit(self.card)
-        edit.setMinimumWidth(72)
-        edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.grid.addWidget(edit, row, col + 1)
-        self.entries[key] = edit
-        return edit
+    @staticmethod
+    def _pair(label: QLabel, field: QWidget) -> List[tuple]:
+        """一个「标签 + 控件」格：占 1 组宽度（宽布局 2 列）。"""
+        return [(label, 0, 1), (field, 1, 1)]
 
-    def _add_font_combo(self, label: str, key: str, role: str, row: int, col: int) -> QComboBox:
-        self._add_label(label, row, col)
+    def _entry_cell(self, label: str, key: str) -> List[tuple]:
+        edit = QLineEdit(self.card)
+        edit.setMinimumWidth(56)
+        edit.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.entries[key] = edit
+        return self._pair(self._make_label(label), edit)
+
+    def _font_combo_cell(self, label: str, key: str, role: str) -> List[tuple]:
         combo = WheelSafeComboBox(self.card)
         combo.setEditable(True)
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -380,49 +400,40 @@ class ParamsPanel(QWidget):
         combo.currentTextChanged.connect(
             lambda text, c=combo: self._on_font_text_changed(c, text)
         )
-        self.grid.addWidget(combo, row, col + 1)
         self.entries[key] = combo
-        return combo
+        return self._pair(self._make_label(label), combo)
 
-    def _add_size_combo(self, label: str, key: str, row: int, col: int) -> QComboBox:
-        self._add_label(label, row, col)
+    def _size_combo_cell(self, label: str, key: str) -> List[tuple]:
         combo = WheelSafeComboBox(self.card)
         combo.setEditable(True)
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         combo.addItems(list(FONT_SIZE_MAP.keys()))
-        combo.setMinimumWidth(96)
+        combo.setMinimumWidth(84)
         combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         completer = combo.completer()
         if completer is not None:
             completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
             completer.setFilterMode(Qt.MatchFlag.MatchContains)
-        self.grid.addWidget(combo, row, col + 1)
         self.entries[key] = combo
-        return combo
+        return self._pair(self._make_label(label), combo)
 
-    def _add_combo(self, label: str, key: str, options: List[str], row: int, col: int) -> QComboBox:
-        self._add_label(label, row, col)
+    def _combo_cell(self, label: str, key: str, options: List[str]) -> List[tuple]:
         combo = WheelSafeComboBox(self.card)
         combo.addItems(list(options))
         combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.grid.addWidget(combo, row, col + 1)
         self.entries[key] = combo
-        return combo
+        return self._pair(self._make_label(label), combo)
 
-    def _add_check(self, grid_row: int, col: int, span: int, text: str, key: str) -> QCheckBox:
+    def _check(self, text: str, key: str, tooltip: str = "") -> QCheckBox:
         cb = QCheckBox(text, self.card)
-        self.grid.addWidget(cb, grid_row, col, 1, span)
+        if tooltip:
+            cb.setToolTip(tooltip)
         self.checks[key] = cb
         return cb
 
-    def _add_section(self, title: str, help_text: Optional[str]) -> None:
-        section = CollapsibleSection(title, help_text or "", self._on_help, self.card)
-        self.sections.append(section)
-        self.card.body.addWidget(section)
-        # 手动折叠/展开单个分区后同步「全部折叠/展开」按钮图标
-        section.header.clicked.connect(self._sync_toggle_sections_button)
-        self.grid = section.grid
-        self._grid_row = 0
+    @staticmethod
+    def _check_cell(checkbox: QCheckBox) -> List[tuple]:
+        return [(checkbox, 0, 2)]
 
     def _on_font_text_changed(self, combo: QComboBox, text: str) -> None:
         if text == SEPARATOR_TEXT:
@@ -434,122 +445,227 @@ class ParamsPanel(QWidget):
             combo.setProperty("lastValidFont", text.strip())
 
     # ------------------------------------------------------------------ sections
+    def _add_section(self, title: str, help_text: Optional[str]) -> None:
+        section = CollapsibleSection(title, help_text or "", self._on_help, self.card)
+        self.sections.append(section)
+        self.card.body.addWidget(section)
+        # 手动折叠/展开单个分区后同步「全部折叠/展开」按钮图标
+        section.header.clicked.connect(self._sync_toggle_sections_button)
+        self._active_spec: List[tuple] = []
+        self._section_specs.append((section.grid, self._active_spec))
+
+    def _add_row(self, *cells: List[tuple]) -> None:
+        """一行若干「标签 + 控件」格（宽布局每行最多 3 组，窄布局自动换行成 2 组）。"""
+        self._active_spec.append(("row", list(cells)))
+
+    def _add_full_row(self, checkbox: QCheckBox) -> None:
+        self._active_spec.append(("full", checkbox))
+
+    def _apply_section_layout(self, pairs: int) -> None:
+        """按每行 ``pairs`` 组重新排布各分区网格（3 组宽布局 / 2 组窄布局）。"""
+        self._grid_pairs = pairs
+        for grid, spec in self._section_specs:
+            # 只让当前用到的控件列（1/3/5…）分配多余宽度，空列不占空间，
+            # 否则 1 组 / 2 组布局右侧会留出一大块空白、输入框被挤窄
+            for col in range(6):
+                grid.setColumnStretch(col, 1 if col % 2 == 1 and col < pairs * 2 else 0)
+            while grid.count():
+                grid.takeAt(0)
+            row = 0
+            for kind, payload in spec:
+                if kind == "full":
+                    grid.addWidget(payload, row, 0, 1, pairs * 2)
+                    row += 1
+                    continue
+                cells = payload
+                for start in range(0, len(cells), pairs):
+                    chunk = cells[start : start + pairs]
+                    for slot, cell in enumerate(chunk):
+                        base_col = slot * 2
+                        for widget, offset, span in cell:
+                            if span == "fill":
+                                span = pairs * 2 - offset
+                            grid.addWidget(widget, row, base_col + offset, 1, span)
+                    row += 1
+            grid.invalidate()
+        # 列数切换后刷新卡片布局缓存，否则滚动区仍按旧布局计算最小宽，会短暂溢出
+        card_layout = self.card.layout()
+        if card_layout is not None:
+            card_layout.invalidate()
+        self.card.updateGeometry()
+
+    def _grid_min_width(self) -> int:
+        """各分区网格在“当前列数”下的最小宽度（取最宽分区）。"""
+        return max((int(grid.minimumSize().width()) for grid, _ in self._section_specs), default=0)
+
+    def min_content_width(self) -> int:
+        """面板完整显示 2 组「标签 + 控件」布局所需的最小宽度（含滚动条占位）。
+
+        右侧参数区按此值设置最小宽度，避免被拖得过窄导致内容压缩或出现横向滚动条。
+        """
+        return int(self._narrow_threshold)
+
+    def _update_grid_columns(self) -> None:
+        if not self._section_specs:
+            return
+        width = self.width()
+        if width >= self._wide_threshold:
+            target = 3
+        elif width >= self._narrow_threshold:
+            target = 2
+        else:
+            target = 1
+        if target != self._grid_pairs:
+            self._apply_section_layout(target)
+
+    def resizeEvent(self, event):  # noqa: N802
+        super().resizeEvent(event)
+        self._update_grid_columns()
+
     def _build_sections(self) -> None:
         # ---------------- 页面设置 ----------------
         self._add_section("页面设置", None)
-        r = self._grid_row
-        self._add_entry("上边距(cm)", "margin_top", r, 0)
-        self._add_entry("下边距(cm)", "margin_bottom", r, 2)
-        self._add_entry("页脚距(cm)", "footer_distance", r, 4)
-        r += 1
-        self._add_entry("左边距(cm)", "margin_left", r, 0)
-        self._add_entry("右边距(cm)", "margin_right", r, 2)
-        self._add_check(r, 4, 2, "强制设置为A4纸张", "force_a4")
-        r += 1
-        self._add_combo("页码对齐", "page_number_align", ["奇偶分页", "居中"], r, 0)
-        self._add_font_combo("页码字体", "page_number_font", "page_number", r, 2)
-        self._add_size_combo("页码字号", "page_number_size", r, 4)
-        self._grid_row = r + 1
+        self._add_row(
+            self._entry_cell("上边距(cm)", "margin_top"),
+            self._entry_cell("下边距(cm)", "margin_bottom"),
+            self._entry_cell("页脚距(cm)", "footer_distance"),
+        )
+        self._add_row(
+            self._entry_cell("左边距(cm)", "margin_left"),
+            self._entry_cell("右边距(cm)", "margin_right"),
+            self._check_cell(self._check("强制设置为A4纸张", "force_a4")),
+        )
+        self._add_row(
+            self._combo_cell("页码对齐", "page_number_align", ["奇偶分页", "居中"]),
+            self._font_combo_cell("页码字体", "page_number_font", "page_number"),
+            self._size_combo_cell("页码字号", "page_number_size"),
+        )
 
         # ---------------- 标题样式 ----------------
         self._add_section("标题样式", TITLE_HELP)
-        r = self._grid_row
-        self._add_font_combo("题目字体", "title_font", "title", r, 0)
-        self._add_size_combo("题目字号", "title_size", r, 2)
-        self._add_entry("题目行距(磅)", "title_line_spacing", r, 4)
-        r += 1
-        self._add_font_combo("副标题字体", "subtitle_font", "subtitle", r, 0)
-        self._add_size_combo("副标题字号", "subtitle_size", r, 2)
-        self._add_entry("副标题行距(磅)", "subtitle_line_spacing", r, 4)
-        self._grid_row = r + 1
+        self._add_row(
+            self._font_combo_cell("题目字体", "title_font", "title"),
+            self._size_combo_cell("题目字号", "title_size"),
+            self._entry_cell("题目行距(磅)", "title_line_spacing"),
+        )
+        self._add_row(
+            self._font_combo_cell("副标题字体", "subtitle_font", "subtitle"),
+            self._size_combo_cell("副标题字号", "subtitle_size"),
+            self._entry_cell("副标题行距(磅)", "subtitle_line_spacing"),
+        )
 
         # ---------------- 正文与层级 ----------------
         self._add_section("正文与层级", HEADINGS_HELP)
-        r = self._grid_row
-        self._add_font_combo("一级标题字体", "h1_font", "h1", r, 0)
-        self._add_size_combo("一级标题字号", "h1_size", r, 2)
-        r += 1
-        self._add_font_combo("二级标题字体", "h2_font", "h2", r, 0)
-        self._add_size_combo("二级标题字号", "h2_size", r, 2)
-        r += 1
-        self._add_font_combo("正文/三四级字体", "body_font", "body", r, 0)
-        self._add_size_combo("正文/三四级字号", "body_size", r, 2)
-        self._add_entry("正文行距(磅)", "line_spacing", r, 4)
-        r += 1
-        self._add_entry("段落左缩进(cm)", "left_indent_cm", r, 0)
-        self._add_entry("段落右缩进(cm)", "right_indent_cm", r, 2)
-        self._grid_row = r + 1
+        self._add_row(
+            self._font_combo_cell("一级标题字体", "h1_font", "h1"),
+            self._size_combo_cell("一级标题字号", "h1_size"),
+        )
+        self._add_row(
+            self._font_combo_cell("二级标题字体", "h2_font", "h2"),
+            self._size_combo_cell("二级标题字号", "h2_size"),
+        )
+        self._add_row(
+            self._font_combo_cell("正文/三四级字体", "body_font", "body"),
+            self._size_combo_cell("正文/三四级字号", "body_size"),
+            self._entry_cell("正文行距(磅)", "line_spacing"),
+        )
+        self._add_row(
+            self._entry_cell("段落左缩进(cm)", "left_indent_cm"),
+            self._entry_cell("段落右缩进(cm)", "right_indent_cm"),
+        )
 
         # ---------------- 表格内容 ----------------
         self._add_section("表格内容（实验功能）", TABLE_HELP)
-        r = self._grid_row
-        enable_table = self._add_check(r, 0, 2, "启用表格自动调整（总开关）", "enable_table_formatting")
-        auto_col = self._add_check(r, 2, 2, "自动调整列宽", "table_auto_col_width")
-        unified = self._add_check(r, 4, 2, "统一表格边框", "table_unified_borders")
+        enable_table = self._check("启用表格自动调整（总开关）", "enable_table_formatting")
         enable_table.toggled.connect(self._update_table_state)
-        r += 1
-        header_font = self._add_font_combo("表头字体", "table_header_font", "table", r, 0)
-        table_font = self._add_font_combo("表格字体", "table_font", "table", r, 2)
-        table_size = self._add_size_combo("表格字号", "table_size", r, 4)
-        r += 1
-        line_spacing = self._add_entry("表格行距(磅)", "table_line_spacing", r, 0)
-        row_height = self._add_entry("表格行高(cm)", "table_row_height_cm", r, 2)
-        width_pct = self._add_entry("表格宽度(%)", "table_width_percent", r, 4)
-        r += 1
-        border_size = self._add_entry("边框粗细(pt)", "table_border_size_pt", r, 0)
-        header_bold = self._add_check(r, 2, 2, "表头行加粗", "table_header_bold")
-        smart_align = self._add_check(r, 4, 2, "智能调整单元格对齐", "table_smart_align")
-        r += 1
+        self._add_full_row(enable_table)
+        auto_col = self._check("自动调整列宽", "table_auto_col_width")
+        unified = self._check("统一表格边框", "table_unified_borders")
+        self._add_row(self._check_cell(auto_col), self._check_cell(unified))
+        self._add_row(
+            self._font_combo_cell("表头字体", "table_header_font", "table"),
+            self._font_combo_cell("表格字体", "table_font", "table"),
+            self._size_combo_cell("表格字号", "table_size"),
+        )
+        self._add_row(
+            self._entry_cell("表格行距(磅)", "table_line_spacing"),
+            self._entry_cell("表格行高(cm)", "table_row_height_cm"),
+            self._entry_cell("表格宽度(%)", "table_width_percent"),
+        )
+        header_bold = self._check("表头行加粗", "table_header_bold")
+        self._add_row(
+            self._entry_cell("边框粗细(pt)", "table_border_size_pt"),
+            self._check_cell(header_bold),
+        )
+        smart_align = self._check("智能调整单元格对齐", "table_smart_align")
+        self._add_row(self._check_cell(smart_align))
         self.table_dependent_widgets = [
             auto_col,
             unified,
-            header_font,
-            table_font,
-            table_size,
-            line_spacing,
-            row_height,
-            width_pct,
-            border_size,
+            self.entries["table_header_font"],
+            self.entries["table_font"],
+            self.entries["table_size"],
+            self.entries["table_line_spacing"],
+            self.entries["table_row_height_cm"],
+            self.entries["table_width_percent"],
+            self.entries["table_border_size_pt"],
             header_bold,
             smart_align,
         ]
-        self._grid_row = r
 
         # ---------------- 其他元素 ----------------
         self._add_section("其他元素", OTHER_HELP)
-        r = self._grid_row
-        self._add_font_combo("表格标题字体", "table_caption_font", "table_caption", r, 0)
-        self._add_size_combo("表格标题字号", "table_caption_size", r, 2)
-        r += 1
-        self._add_font_combo("图形标题字体", "figure_caption_font", "figure_caption", r, 0)
-        self._add_size_combo("图形标题字号", "figure_caption_size", r, 2)
-        r += 1
-        enable_att = self._add_check(r, 0, 2, "启用附件格式化", "enable_attachment_formatting")
+        self._add_row(
+            self._font_combo_cell("表格标题字体", "table_caption_font", "table_caption"),
+            self._size_combo_cell("表格标题字号", "table_caption_size"),
+        )
+        self._add_row(
+            self._font_combo_cell("图形标题字体", "figure_caption_font", "figure_caption"),
+            self._size_combo_cell("图形标题字号", "figure_caption_size"),
+        )
+        enable_att = self._check("启用附件格式化", "enable_attachment_formatting")
         enable_att.toggled.connect(self._update_attachment_state)
-        att_font = self._add_font_combo("附件标识字体", "attachment_font", "attachment", r, 2)
-        att_size = self._add_size_combo("附件标识字号", "attachment_size", r, 4)
-        self.attachment_dependent_widgets = [att_font, att_size]
-        self._grid_row = r + 1
+        self._add_row(self._check_cell(enable_att))
+        self._add_row(
+            self._font_combo_cell("附件标识字体", "attachment_font", "attachment"),
+            self._size_combo_cell("附件标识字号", "attachment_size"),
+        )
+        self.attachment_dependent_widgets = [
+            self.entries["attachment_font"],
+            self.entries["attachment_size"],
+        ]
 
         # ---------------- 通用开关 ----------------
         self._add_section("通用开关", None)
-        r = self._grid_row
-        self._add_check(r, 0, 6, "自动设置大纲级别 (用于生成导航目录)", "set_outline")
-        r += 1
-        use_english = self._add_check(r, 0, 2, "自定义数字和字母字体", "use_custom_english_font")
+        self._add_full_row(
+            self._check("自动设置大纲级别", "set_outline", "用于生成导航目录")
+        )
+        use_english = self._check("自定义数字和字母字体", "use_custom_english_font")
         use_english.toggled.connect(self._update_english_font_state)
-        english_combo = self._add_font_combo("数字和字母字体", "english_font", "english", r, 2)
-        self.english_dependent_widgets = [english_combo]
-        r += 1
-        self._add_label("TXT/MD空行处理", r, 0)
+        english_combo = self._font_combo_cell("数字和字母字体", "english_font", "english")
+        self._add_row(self._check_cell(use_english), english_combo)
+        self.english_dependent_widgets = [self.entries["english_font"]]
+        blank_label = self._make_label("TXT/MD空行处理")
         blank_mode = WheelSafeComboBox(self.card)
         blank_mode.addItems(BLANK_LINE_MODE_OPTIONS)
         blank_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.grid.addWidget(blank_mode, r, 1, 1, 5)
+        # 最小宽度不跟着最长选项文字走（否则窄面板放不下）；下拉弹窗里仍显示完整选项
+        blank_mode.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        blank_mode.setMinimumContentsLength(6)
+        blank_mode.setMinimumWidth(72)
         self.entries["blank_line_mode"] = blank_mode
-        r += 1
-        self._add_check(r, 0, 6, "启用符号标准化（实验功能，保守修复中英文标点混用）", "normalize_punctuation")
-        self._grid_row = r + 1
+        self._add_row(
+            [(blank_label, 0, 1), (blank_mode, 1, "fill")],
+        )
+        self._add_full_row(
+            self._check(
+                "启用符号标准化",
+                "normalize_punctuation",
+                "实验功能：保守修复中英文标点混用",
+            )
+        )
 
     def _build_config_buttons(self, target_layout: Optional[QVBoxLayout] = None) -> None:
         parent = target_layout.parentWidget() if target_layout is not None else self.card

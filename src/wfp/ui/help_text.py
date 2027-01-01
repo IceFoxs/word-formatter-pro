@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
-from ..engine.legacy import IS_WINDOWS
+import os
+from typing import Iterable
+
+from ..engine.legacy import IS_WINDOWS, com_available
 from ..version import APP_TITLE, __version__
+
+# 仅 .doc/.wps 旧格式在 Windows 下可能需要调用 WPS/Word 转换；
+# .docx/.txt/.md 全部由程序自行处理，不调用外部程序。
+COM_SOURCE_EXTENSIONS = (".doc", ".wps")
 
 SEPARATOR_TEXT = "── 已安装字体 ──"
 
@@ -39,8 +46,8 @@ def build_help_text() -> str:
 本工具旨在提供一键式的专业文档排版体验，支持批量处理和高度自定义。
 
 【核心功能模式】
-1. 文件批量处理：可拖拽或添加 .docx, .doc, .wps, .txt, .md 文件。
-2. 直接输入文本：直接粘贴文本进行排版（自动强制使用A4纸张）。
+1. 文档处理：可拖拽或添加 .docx, .doc, .wps, .txt, .md 文件。
+2. 文本处理：直接粘贴文本进行排版（自动强制使用A4纸张）。
 
 【操作流程】
 1. 选择模式并添加内容。
@@ -66,15 +73,15 @@ def build_help_text() -> str:
   • 表格内容: 默认不启用表格自动调整。启用后可分别设置表头/内容字体，并统一字号、行距、行高、列宽、边框，可选智能对齐。
 
 【其他特性】
-- 纸张设置：直接输入文本默认使用A4纸。文件处理默认保持原样，可勾选“强制设置为A4纸张”进行修改。
+- 纸张设置：文本处理默认使用A4纸。文档处理默认保持原样，可勾选“强制设置为A4纸张”进行修改。
 - 保留原文格式：统一格式时，会保留【加粗、斜体、下划线、字体颜色】等。
 - 二级标题智能拆分：若二级标题后紧跟正文（如"（一）标题。正文..."），会自动在【同一个段落内】为标题和正文应用不同格式。
 - 豁免内容：图片、嵌入对象等内容会自动跳过格式化；表格仅在勾选“启用表格自动调整”后处理。
 - 参数自定义：所有核心参数均可在界面调整，修改后自动保存到用户配置目录的 config.json（无需另存为），下次启动自动恢复；点击“恢复内置默认”可一键重置。\n- 配置模板：在右侧“配置模板”栏可把当前参数保存为模板并随时套用；右上角设置（齿轮图标）里可管理模板（保存、重命名、删除、应用）。模板默认保存在用户家目录 ~/hs-words/template/（Windows 为 C:\\Users\\<用户名>\\hs-words\\template\\），可在设置中更改目录并迁移现有模板或旧版配置。主界面选择模板后可继续修改参数，点击“保存模板”即可更新该模板；未选择模板时按钮为“新建模板”。设置中的模板编辑区可修改所选模板的全部参数并保存。\n- 外观与分区：设置中可切换浅色/深色主题（即时生效并记住）；参数面板各分区标题可点击折叠/展开；使用说明与重置界面布局也在设置中。
-- 输出目录：默认保存到当前平台的“下载”目录（macOS/Linux 为 ~/Downloads，Windows 为用户“下载”文件夹），可在“设置 → 常规 → 输出目录”更改并记住；主界面“输出目录”栏的“更改”可临时修改本次运行的输出目录。批量文件输出为 <原文件名>_formatted.docx，直接输入文本输出为 formatted_document.docx；如果目标文件已存在会自动追加数字后缀（_1、_2…），不会覆盖已有文件。
+- 输出目录：默认保存到当前平台的“下载”目录（macOS/Linux 为 ~/Downloads，Windows 为用户“下载”文件夹），可在“设置 → 常规 → 输出目录”更改并记住；主界面“输出目录”栏的“更改”可临时修改本次运行的输出目录。批量文件输出为 <原文件名>_formatted.docx，文本处理输出为 formatted_document.docx；如果目标文件已存在会自动追加数字后缀（_1、_2…），不会覆盖已有文件。
 - 检查更新：在“设置 → 更新管理”可查询 GitHub Releases 上的最新版本（启动 5 秒后及每小时自动检查，也可随时点“立即检查”）；发现新版本可一键后台下载并自动安装，下载不影响主界面操作。更新源为 GitHub Releases，接口受限时会自动改从 Release 页面直接下载安装包。\n- Markdown 支持：.md 文件会自动清理 Markdown 标记（标题#、粗体**、链接[]()、图片![]()等）后转为纯文本进行排版。
 - 空行处理：TXT/MD 支持三种模式：不改动任何空行；删除单个空行且多个空行保留至1个空行；保留单个空行且多个空行保留至1个空行。默认使用“删除单个空行，多个空行保留至1个空行”。
-- 跨平台说明：Windows 下优先使用 WPS/Word 处理 .doc/.wps 和自动编号转文本；macOS/Kylin/Linux 下不调用 WPS/Word，不执行自动编号转文本。.doc/.wps 会尝试使用 LibreOffice 转换，未安装 LibreOffice 时会跳过这些旧格式文件，.docx/.txt/.md 仍可正常处理。
+- 跨平台说明：.docx 的接受修订与自动编号转文本均由程序自行处理，不调用任何外部程序；macOS/Kylin/Linux 下 .doc/.wps 旧格式会被跳过，.docx/.txt/.md 仍可正常处理；Windows 下 .doc/.wps 会尝试调用 WPS/Word 转换，未安装时同样跳过。
 - 字体说明：若当前系统缺少配置的中文字体（如方正小标宋简体、仿宋_GB2312），排版时会自动回退到系统中可用的近似字体，并在日志中列出替换结果。
 
 【安全提示】
@@ -82,15 +89,25 @@ def build_help_text() -> str:
 """.strip()
 
 
+def should_confirm_processing(paths: Iterable[str] = (), text_mode: bool = False) -> bool:
+    """仅当本次任务会真正调用 WPS/Word 时才需要处理前确认。
+
+    - 文本处理（直接粘贴文本）走 python-docx，不会调用 WPS/Word；
+    - .docx/.txt/.md 由程序自行处理，不会调用 WPS/Word；
+    - 只有 Windows 且 COM 可用，且文件列表包含 .doc/.wps 旧格式时才会真正启动
+      WPS/Word 进行格式转换。
+    """
+    if text_mode or not IS_WINDOWS or not com_available():
+        return False
+    for path in paths:
+        if os.path.splitext(str(path))[1].lower() in COM_SOURCE_EXTENSIONS:
+            return True
+    return False
+
+
 def warning_message() -> str:
-    if IS_WINDOWS:
-        return (
-            "为了防止数据丢失，请在继续前关闭所有已打开的Word和WPS文档（包括wps、表格、PPT等所有文档）。\n\n"
-            "本程序在转换旧格式文件或预处理自动编号时可能需要调用Word/WPS程序，这可能会影响未保存的工作。\n\n"
-            "您确定要继续吗？"
-        )
     return (
-        "macOS/Kylin/Linux 下不会调用 WPS/Word，也不会执行自动编号转文本。\n\n"
-        "如处理 .doc/.wps，程序会尝试使用 LibreOffice；未安装 LibreOffice 时会跳过这些旧格式文件，继续处理 .docx/.txt/.md。\n\n"
+        "为了防止数据丢失，请在继续前关闭所有已打开的Word和WPS文档（包括wps、表格、PPT等所有文档）。\n\n"
+        "本程序在转换 .doc/.wps 旧格式文件时需要调用 Word/WPS 程序，这可能会影响未保存的工作。\n\n"
         "您确定要继续吗？"
     )

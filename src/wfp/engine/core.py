@@ -34,12 +34,10 @@ from ..config import (
     BLANK_LINE_MODE_PRESERVE,
     DEFAULT_BLANK_LINE_MODE,
 )
+from .docx_preprocess import preprocess_docx
 from .legacy import (
-    IS_WINDOWS,
     LegacyConversionUnavailable,
-    SofficeConverter,
     WPSAppManager,
-    com_available,
     initialize_com_for_thread,
     uninitialize_com_for_thread,
 )
@@ -112,8 +110,6 @@ class WordProcessor:
         remove_blank_lines: bool = True,
         blank_line_mode: Optional[str] = None,
         com_manager: Optional[WPSAppManager] = None,
-        soffice_path: Optional[str] = None,
-        soffice_timeout: int = 120,
         font_resolver: Optional[Callable[[str], Optional[str]]] = None,
     ):
         self.config = config if config is not None else {}
@@ -122,9 +118,6 @@ class WordProcessor:
         self.log_callback = log_callback
         self.com_manager = com_manager or WPSAppManager(log_callback)
         self._owns_com_manager = com_manager is None
-        self.soffice_path = soffice_path
-        self.soffice_timeout = soffice_timeout
-        self.soffice_converter = None
         self.font_resolver = font_resolver
         self.blank_line_mode = self._normalize_blank_line_mode(
             blank_line_mode or self.config.get("blank_line_mode"),
@@ -322,11 +315,6 @@ class WordProcessor:
     def _get_wps_app(self):
         return self.com_manager.get_app()
 
-    def _get_soffice_converter(self) -> SofficeConverter:
-        if self.soffice_converter is None:
-            self.soffice_converter = SofficeConverter(self.soffice_path, self.soffice_timeout)
-        return self.soffice_converter
-
     def _convert_legacy_with_com(self, input_path: str, temp_docx_path: str) -> None:
         app = self._get_wps_app()
         doc_com = None
@@ -337,20 +325,6 @@ class WordProcessor:
             if doc_com is not None:
                 doc_com.Close()
         self._log("文件格式转换完成。")
-
-    def _convert_legacy_with_soffice(self, input_path: str, temp_docx_path: str) -> None:
-        converter = self._get_soffice_converter()
-        if not converter.available:
-            raise LegacyConversionUnavailable(
-                f"{self._com_unavailable_message(os.path.splitext(input_path)[1].lower())} "
-                "已跳过该旧格式文件，继续处理其他可支持文件。"
-            )
-        converted_path, work_dir = converter.convert_to_docx(input_path, self._log)
-        try:
-            shutil.copy2(converted_path, temp_docx_path)
-        finally:
-            shutil.rmtree(work_dir, ignore_errors=True)
-        self._log("LibreOffice 文件格式转换完成。")
 
     def quit_com_app(self) -> None:
         if self._owns_com_manager:
@@ -690,49 +664,34 @@ class WordProcessor:
             return temp_docx_path, is_from_txt
         if file_ext in (".wps", ".doc"):
             self._log(f"正在转换 {file_ext} 文件为 .docx...")
-            if self._com_available():
-                try:
-                    self._convert_legacy_with_com(input_path, temp_docx_path)
-                    return temp_docx_path, is_from_txt
-                except Exception as exc:
-                    self._log(f"  > WPS/Word 转换失败，尝试使用 LibreOffice 兜底: {exc}")
-            else:
-                self._log(f"  > {self._com_unavailable_message(file_ext)}")
-            self._convert_legacy_with_soffice(input_path, temp_docx_path)
+            if not self._com_available():
+                message = self._com_unavailable_message(file_ext)
+                self._log(f"  > {message}")
+                raise LegacyConversionUnavailable(f"{message} 已跳过该旧格式文件。")
+            try:
+                self._convert_legacy_with_com(input_path, temp_docx_path)
+            except Exception as exc:
+                message = f"调用 WPS/Word 转换 {file_ext} 文件失败: {exc}"
+                self._log(f"  > {message}")
+                raise LegacyConversionUnavailable(f"{message} 已跳过该旧格式文件。") from exc
             return temp_docx_path, is_from_txt
         raise ValueError(f"不支持的文件格式: {file_ext}")
 
-    def _preprocess_com_tasks(self, docx_path: str) -> None:
-        if not self._com_available():
-            self._log(f"  > {self._com_unavailable_message()}")
-            return
-        self._log("正在对副本执行预处理（接受所有修订、转换自动编号）...")
-        doc_com = None
+    def _preprocess_document(self, docx_path: str) -> None:
+        """用纯 Python 接受修订并把自动编号转为文本，不调用 Word/WPS。"""
+        self._log("正在对副本执行预处理（接受修订、自动编号转文本）...")
         try:
-            try:
-                app = self._get_wps_app()
-                doc_com = app.Documents.Open(os.path.abspath(docx_path))
-                doc_com.TrackRevisions = False
-                self._log("  > 已关闭修订追踪。")
-                if doc_com.Revisions.Count > 0:
-                    doc_com.AcceptAllRevisions()
-                    self._log("  > 已接受文档副本中的所有修订。")
-                doc_com.Content.ListFormat.ConvertNumbersToText()
-                self._log("  > 已将副本中的自动编号转换为文本。")
-                if doc_com.Revisions.Count > 0:
-                    doc_com.AcceptAllRevisions()
-                    self._log("  > 已接受编号转换产生的修订。")
-                doc_com.TrackRevisions = False
-                doc_com.Save()
-                self._log("预处理完成。")
-            except Exception as exc:
-                self._log(f"警告：执行预处理任务时出错: {exc}")
-        finally:
-            if doc_com is not None:
-                try:
-                    doc_com.Close()
-                except Exception as exc:
-                    self._log(f"  > 警告：关闭预处理文档时发生异常: {exc}")
+            stats = preprocess_docx(docx_path)
+        except Exception as exc:  # noqa: BLE001
+            self._log(f"  > 警告：预处理文档时出错，已跳过预处理: {exc}")
+            return
+        if stats.revisions:
+            self._log(f"  > 已接受文档副本中的 {stats.revisions} 处修订。")
+        if stats.numbered:
+            self._log(f"  > 已将 {stats.numbered} 个段落的自动编号转换为文本。")
+        if not stats.revisions and not stats.numbered:
+            self._log("  > 未发现修订或自动编号，无需处理。")
+        self._log("预处理完成。")
 
     # ------------------------------------------------------------------ page number & page setup
     def _create_page_number(self, paragraph: Paragraph, text: str) -> None:
@@ -1401,7 +1360,7 @@ class WordProcessor:
     def format_document(self, input_path: str, output_path: str) -> None:
         processing_path, is_from_txt = self.convert_to_docx(input_path)
         if not is_from_txt:
-            self._preprocess_com_tasks(processing_path)
+            self._preprocess_document(processing_path)
         doc = Document(processing_path)
         if self.config.get("normalize_punctuation", False):
             symbol_changes = self._normalize_document_symbols(doc)

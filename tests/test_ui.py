@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -10,7 +11,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from docx import Document
 from PySide6.QtCore import QCoreApplication, QEvent
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QInputDialog,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+)
 
 from wfp.config import DEFAULT_CONFIG
 from wfp.engine.core import WordProcessor
@@ -23,6 +32,10 @@ from wfp.ui.help_text import SEPARATOR_TEXT, build_help_text
 from wfp.ui.main_window import MainWindow
 
 
+INITIAL_UI_CONFIG = dict(DEFAULT_CONFIG)
+INITIAL_UI_CONFIG["margin_top"] = 2.9
+
+
 @pytest.fixture(scope="module")
 def qapp():
     app = QApplication.instance()
@@ -31,32 +44,122 @@ def qapp():
     return app
 
 
-@pytest.fixture
-def window(qapp, monkeypatch, tmp_path):
-    hs_dir = tmp_path / "hs-words"
-    monkeypatch.setattr(config_store_module, "user_config_path", lambda: hs_dir / "config.json")
-    monkeypatch.setattr(config_store_module, "ui_prefs_path", lambda: hs_dir / "ui.json")
-    monkeypatch.setattr(config_store_module, "app_home_dir", lambda: hs_dir)
-    monkeypatch.setattr(config_store_module, "default_output_dir", lambda: hs_dir / "Downloads")
-    config = dict(DEFAULT_CONFIG)
-    config["margin_top"] = 2.9
-    monkeypatch.setattr(
-        mw_module, "load_initial_config", lambda: (config, "测试配置")
+@pytest.fixture(scope="module")
+def ui_home(tmp_path_factory):
+    """共享的用户数据目录（hs-words）。
+
+    主窗口整个模块只构造一次（构造约 0.5s/次 × 60+ 用例太慢），
+    用例之间靠 ``_reset_shared_window`` 重置状态来隔离。
+    """
+    hs_dir = tmp_path_factory.mktemp("hs-words")
+    mp = pytest.MonkeyPatch()
+    mp.setattr(config_store_module, "user_config_path", lambda: hs_dir / "config.json")
+    mp.setattr(config_store_module, "ui_prefs_path", lambda: hs_dir / "ui.json")
+    mp.setattr(config_store_module, "app_home_dir", lambda: hs_dir)
+    mp.setattr(config_store_module, "default_output_dir", lambda: hs_dir / "Downloads")
+    mp.setattr(
+        mw_module, "load_initial_config", lambda: (dict(INITIAL_UI_CONFIG), "测试配置")
     )
-    # 固定初始主题，避免模块级 qapp 读到真实用户配置里的主题导致用例间互相干扰
+    try:
+        yield hs_dir
+    finally:
+        mp.undo()
+
+
+def _dispose_window(win, qapp) -> None:
+    win.close()
+    win.deleteLater()
+    # 测试里没有真正的事件循环，deleteLater 投递的 DeferredDelete 需要手动冲刷，
+    # 否则旧窗口会残留在 topLevelWidgets() 里，拖累后续每次 apply_theme 的
+    # _polish_windows（耗时随用例数增长）
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    qapp.processEvents()
+
+
+@pytest.fixture(scope="module")
+def window(qapp, ui_home):
+    # 固定初始主题，避免模块级 qapp 读到真实用户配置里的主题
     from wfp.ui.theme import apply_theme
 
     apply_theme(qapp, "light_snow")
     app_log.clear()
     win = MainWindow()
     yield win
-    win.close()
-    win.deleteLater()
-    # 测试里没有真正的事件循环，deleteLater 投递的 DeferredDelete 需要手动冲刷，
-    # 否则旧窗口会残留在 topLevelWidgets() 里，拖累后续每次 apply_theme 的
-    # _polish_windows（耗时随用例数平方增长）
+    _dispose_window(win, qapp)
+
+
+@pytest.fixture
+def fresh_window(qapp, ui_home):
+    """需要“全新主窗口”的个别用例（会关闭窗口或注册额外模块页）。"""
+    from wfp.ui.theme import apply_theme
+
+    apply_theme(qapp, "light_snow")
+    app_log.clear()
+    win = MainWindow()
+    yield win
+    _dispose_window(win, qapp)
+
+
+def _reset_shared_window(win, qapp, ui_home) -> None:
+    """把一个用例折腾过的共享窗口恢复到初始状态。"""
+    # 1) 关闭并销毁上一用例遗留的对话框/额外窗口（SettingsDialog、临时 MainWindow 等）
+    for widget in list(QApplication.topLevelWidgets()):
+        if widget is win:
+            continue
+        if isinstance(widget, (QDialog, QMainWindow)):
+            widget.close()
+            widget.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     qapp.processEvents()
+
+    # 2) 清空共享数据目录（配置 / 界面偏好 / 模板 / 输出）
+    win.panel._autosave_timer.stop()
+    for name in ("config.json", "ui.json"):
+        (ui_home / name).unlink(missing_ok=True)
+    for name in ("template", "Downloads"):
+        shutil.rmtree(ui_home / name, ignore_errors=True)
+
+    # 3) 主题恢复默认（未被切走时跳过，避免每次无谓 re-polish）
+    if win._current_theme_id() != "light_snow":
+        win._apply_theme_id("light_snow")
+
+    # 4) 导航栏展开、页面回到排版模块
+    win.nav_sidebar.set_collapsed(False, emit=False)
+    win.nav_sidebar.set_current("layout", emit=True)
+
+    # 5) 参数面板恢复初始配置、所有分区展开、模板下拉刷新
+    win.panel.apply_config(INITIAL_UI_CONFIG)
+    for section in win.panel.sections:
+        section.set_expanded(True)
+    win.panel._sync_toggle_sections_button()
+    win.panel.refresh_templates()
+    win.panel.config_status_label.setFullText(
+        f"参数修改自动保存至：{config_store_module.user_config_path()}"
+    )
+
+    # 6) 文件列表 / 文本 / 标签页 / 进度 / 输出目录
+    win.file_list.clear()
+    win.text_input.clear()
+    win.tab_file_btn.setChecked(True)
+    win._update_list_placeholder()
+    win._session_output_dir = None
+    win._refresh_output_dir_label()
+    win.is_processing = False
+    win.worker = None
+    win.start_btn.setEnabled(True)
+    win.start_btn.setText("开始处理")
+    win._set_progress(0, "就绪")
+
+    # 7) 日志
+    win._clear_log()
+    app_log.clear()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_shared_window(request, qapp, ui_home):
+    """每个用例开始前重置共享窗口与共享数据目录，保证用例互不影响。"""
+    _reset_shared_window(request.getfixturevalue("window"), qapp, ui_home)
+    yield
 
 
 def _wait_until(predicate, timeout=20.0):
@@ -234,7 +337,11 @@ class TestProcessingFlows:
         assert warnings and "文件列表为空" in warnings[0][2]
         assert window.is_processing is False
 
-    def test_cancel_warning_dialog_logs_and_returns(self, window, monkeypatch):
+    def test_cancel_warning_dialog_logs_and_returns(self, window, tmp_path, monkeypatch):
+        src = tmp_path / "a.txt"
+        src.write_text("标题\n正文", encoding="utf-8")
+        window._add_paths([str(src)])
+        monkeypatch.setattr(mw_module, "should_confirm_processing", lambda *a, **k: True)
         monkeypatch.setattr(
             QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Cancel)
         )
@@ -242,7 +349,24 @@ class TestProcessingFlows:
         assert window.is_processing is False
         assert "用户已取消操作" in window.log_view.toPlainText()
 
-    def test_direct_text_full_flow(self, window, tmp_path, monkeypatch):
+    def test_no_confirmation_when_word_not_invoked(self, window, tmp_path, monkeypatch):
+        src = tmp_path / "a.txt"
+        src.write_text("标题\n\n一、总体要求\n\n这是正文内容。", encoding="utf-8")
+        window._add_paths([str(src)])
+        asked = []
+
+        def fake_question(*args, **kwargs):
+            asked.append(args)
+            return QMessageBox.StandardButton.Cancel
+
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(fake_question))
+        for name in ("information", "warning", "critical"):
+            monkeypatch.setattr(QMessageBox, name, staticmethod(lambda *a, **k: None))
+        window._start_processing()
+        assert _wait_until(lambda: not window.is_processing), "worker did not finish in time"
+        assert not asked, "word not invoked, pre-processing confirmation must not be shown"
+
+    def test_direct_text_full_flow(self, window, ui_home, monkeypatch):
         monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
         infos = []
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
@@ -253,7 +377,7 @@ class TestProcessingFlows:
 
         monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(forbid_dialog))
         monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(forbid_dialog))
-        out_path = tmp_path / "hs-words" / "Downloads" / "formatted_document.docx"
+        out_path = ui_home / "Downloads" / "formatted_document.docx"
         window.tab_text_btn.setChecked(True)
         assert window.stack.currentIndex() == 1
         window.text_input.setPlainText("测试标题\n\n一、总体要求\n\n这是正文内容。")
@@ -277,7 +401,7 @@ class TestProcessingFlows:
         assert _wait_until(lambda: not window.is_processing), "second worker did not finish in time"
         assert (out_path.parent / "formatted_document_1.docx").exists()
 
-    def test_batch_files_flow(self, window, tmp_path, monkeypatch):
+    def test_batch_files_flow(self, window, ui_home, tmp_path, monkeypatch):
         monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
         infos = []
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
@@ -288,7 +412,7 @@ class TestProcessingFlows:
 
         monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(forbid_dialog))
         monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(forbid_dialog))
-        out_dir = tmp_path / "hs-words" / "Downloads"
+        out_dir = ui_home / "Downloads"
         f1 = tmp_path / "one.txt"
         f1.write_text("通知\n\n正文一", encoding="utf-8")
         f2 = tmp_path / "two.md"
@@ -372,6 +496,28 @@ class TestProcessingFlows:
         assert "使用说明" in text and "智能识别规则详解" in text and "字体说明" in text
 
 
+class TestProcessingConfirmationRules:
+    def test_only_when_word_would_be_invoked(self, monkeypatch):
+        from wfp.ui import help_text as help_module
+
+        monkeypatch.setattr(help_module, "IS_WINDOWS", True)
+        monkeypatch.setattr(help_module, "com_available", lambda: True)
+        assert help_module.should_confirm_processing(["a.doc"]) is True
+        assert help_module.should_confirm_processing(["a.wps"]) is True
+        assert help_module.should_confirm_processing(["a.docx", "b.doc"]) is True
+        assert help_module.should_confirm_processing(["a.docx"]) is False
+        assert help_module.should_confirm_processing(["a.txt", "b.md"]) is False
+        assert help_module.should_confirm_processing(["a.doc"], text_mode=True) is False
+        assert help_module.should_confirm_processing([]) is False
+
+        monkeypatch.setattr(help_module, "com_available", lambda: False)
+        assert help_module.should_confirm_processing(["a.doc"]) is False
+
+        monkeypatch.setattr(help_module, "com_available", lambda: True)
+        monkeypatch.setattr(help_module, "IS_WINDOWS", False)
+        assert help_module.should_confirm_processing(["a.doc"]) is False
+
+
 class TestAutoSaveConfig:
     def test_no_save_as_buttons_remain(self, window):
         panel = window.panel
@@ -381,8 +527,8 @@ class TestAutoSaveConfig:
         assert panel.reset_defaults_btn.text() == "恢复内置默认"
         assert "自动保存" in panel.config_status_label.fullText()
 
-    def test_edit_autosaves_to_fixed_config_path(self, window, tmp_path):
-        cfg_path = tmp_path / "hs-words" / "config.json"
+    def test_edit_autosaves_to_fixed_config_path(self, window, ui_home):
+        cfg_path = ui_home / "config.json"
         assert not cfg_path.exists()
         window.panel.entries["margin_top"].setText("2.35")
         assert _wait_until(lambda: cfg_path.exists(), timeout=3.0)
@@ -390,8 +536,8 @@ class TestAutoSaveConfig:
         assert saved["margin_top"] == pytest.approx(2.35)
         assert str(cfg_path) in window.panel.config_status_label.fullText()
 
-    def test_checkbox_and_combo_changes_autosave(self, window, tmp_path):
-        cfg_path = tmp_path / "hs-words" / "config.json"
+    def test_checkbox_and_combo_changes_autosave(self, window, ui_home):
+        cfg_path = ui_home / "config.json"
         window.panel.checks["enable_table_formatting"].setChecked(True)
         assert _wait_until(lambda: cfg_path.exists(), timeout=3.0)
         saved = __import__("json").loads(cfg_path.read_text(encoding="utf-8"))
@@ -406,8 +552,8 @@ class TestAutoSaveConfig:
         assert saved["page_number_align"] == "居中"
         assert saved["title_font"] == "华文中宋"
 
-    def test_reset_defaults_autosaves_defaults(self, window, tmp_path):
-        cfg_path = tmp_path / "hs-words" / "config.json"
+    def test_reset_defaults_autosaves_defaults(self, window, ui_home):
+        cfg_path = ui_home / "config.json"
         window.panel.entries["margin_top"].setText("9.9")
         window.panel.flush_autosave()
         assert __import__("json").loads(cfg_path.read_text(encoding="utf-8"))["margin_top"] == pytest.approx(9.9)
@@ -416,8 +562,9 @@ class TestAutoSaveConfig:
         saved = __import__("json").loads(cfg_path.read_text(encoding="utf-8"))
         assert saved == {k: DEFAULT_CONFIG[k] for k in DEFAULT_CONFIG}
 
-    def test_close_flushes_pending_autosave(self, window, tmp_path):
-        cfg_path = tmp_path / "hs-words" / "config.json"
+    def test_close_flushes_pending_autosave(self, fresh_window, ui_home):
+        window = fresh_window
+        cfg_path = ui_home / "config.json"
         window.panel.entries["margin_left"].setText("3.15")
         assert window.panel._autosave_timer.isActive()
         window.close()
@@ -490,7 +637,7 @@ class TestSvgLogo:
 
 
 class TestTemplateBar:
-    def test_initial_placeholder_and_save_creates_file(self, window, tmp_path, monkeypatch):
+    def test_initial_placeholder_and_save_creates_file(self, window, ui_home, monkeypatch):
         panel = window.panel
         assert panel.template_combo.currentIndex() == 0
         assert panel.template_combo.currentData() is None
@@ -504,7 +651,7 @@ class TestTemplateBar:
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
         panel.save_template_btn.click()
 
-        tpl_file = tmp_path / "hs-words" / "template" / "测试模板A.json"
+        tpl_file = ui_home / "template" / "测试模板A.json"
         assert tpl_file.is_file()
         saved = __import__("json").loads(tpl_file.read_text(encoding="utf-8"))
         assert saved["margin_top"] == pytest.approx(2.45)
@@ -547,7 +694,7 @@ class TestTemplateBar:
         panel.template_combo.setCurrentIndex(0)
         assert panel.save_template_btn.text() == "新建模板"
 
-    def test_selecting_template_applies_and_autosaves(self, window, tmp_path):
+    def test_selecting_template_applies_and_autosaves(self, window, ui_home):
         panel = window.panel
         template_store.save_template(
             "表格方案",
@@ -569,7 +716,7 @@ class TestTemplateBar:
         assert "已套用配置模板" not in window.log_view.toPlainText()
         panel.flush_autosave()
         current = __import__("json").loads(
-            (tmp_path / "hs-words" / "config.json").read_text(encoding="utf-8")
+            (ui_home / "config.json").read_text(encoding="utf-8")
         )
         assert current["enable_table_formatting"] is True
 
@@ -660,6 +807,8 @@ class TestThemeSwitching:
         assert "combobox-popup: 0" in light_qss
         # 排版日志 / 软件日志 / 处理详情框跟随主题调色板（浅色浅底深字 / 深色深底浅字）
         assert "QPlainTextEdit#LogView, QPlainTextEdit#AppLogView, QPlainTextEdit#DetailView {\n    background-color: palette(base);" in light_qss
+        # 文件表格表头自身透明，否则方形表头会盖住表格顶部圆角与上边框
+        assert "QTableWidget#FileTable QHeaderView {\n    background: transparent;\n    border: none;" in light_qss
         assert "color: palette(text);" in light_qss
         assert "font-family" not in light_qss.split("QWidget {", 1)[1][:120]
         assert "* {" not in light_qss
@@ -691,7 +840,7 @@ class TestThemeSwitching:
         assert dark_palette.highlight().color().name() == "#4f8ef7"
         assert normalize_theme_mode("DARK") == "dark" and normalize_theme_mode(None) == "light"
 
-    def test_theme_switch_in_settings_updates_app_and_persists(self, window, tmp_path, qapp, monkeypatch):
+    def test_theme_switch_in_settings_updates_app_and_persists(self, window, ui_home, qapp, monkeypatch):
         from PySide6.QtCore import Qt
         from PySide6.QtGui import QPalette
         from wfp.ui.template_dialog import SettingsDialog
@@ -738,7 +887,7 @@ class TestThemeSwitching:
         assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#0e1524"
         if qapp.styleHints().colorScheme() != Qt.ColorScheme.Unknown:
             assert qapp.styleHints().colorScheme() == Qt.ColorScheme.Dark
-        prefs = tmp_path / "hs-words" / "ui.json"
+        prefs = ui_home / "ui.json"
         assert prefs.is_file()
         data = __import__("json").loads(prefs.read_text(encoding="utf-8"))
         assert data["theme"] == "dark_ink"
@@ -1062,6 +1211,13 @@ class TestWheelSafeCombos:
         dialog.close()
 
 class TestNavSidebar:
+    def test_sidebar_has_no_section_caption(self, window):
+        from PySide6.QtWidgets import QLabel
+
+        assert not hasattr(window.nav_sidebar, "section_label")
+        texts = [lbl.text() for lbl in window.nav_sidebar.findChildren(QLabel)]
+        assert "功能模块" not in texts
+
     def test_sidebar_and_layout_module_page(self, window):
         from wfp.ui.nav_sidebar import NavSidebar
 
@@ -1110,7 +1266,8 @@ class TestNavSidebar:
         assert window.nav_sidebar.settings_btn.text() == "设置"
         assert config_store_module.load_ui_preferences().get("nav_collapsed") is False
 
-    def test_sidebar_switches_module_pages(self, window, monkeypatch, qapp):
+    def test_sidebar_switches_module_pages(self, fresh_window, monkeypatch, qapp):
+        window = fresh_window
         from PySide6.QtWidgets import QLabel
 
         monkeypatch.setattr(
@@ -1550,3 +1707,247 @@ class TestFileDetailDialog:
         window._show_file_detail(str(src))
         assert seen["name"] == "示例.docx"
         assert seen["status"] == "pending"
+
+
+class TestProcessorTabs:
+    """左侧处理方式标签页使用简短文案。"""
+
+    def test_tabs_use_short_labels(self, window):
+        assert window.tab_file_btn.text() == "文档处理"
+        assert window.tab_text_btn.text() == "文本处理"
+        window.tab_text_btn.setChecked(True)
+        assert window.stack.currentIndex() == 1
+        window.tab_file_btn.setChecked(True)
+        assert window.stack.currentIndex() == 0
+
+
+class TestThemeMenu:
+    """主题切换菜单：Windows 标题栏下拉菜单与 macOS 系统菜单栏共用同一份动作。"""
+
+    def test_titlebar_theme_menu_lists_all_themes_and_switches(self, window, qapp):
+        from wfp.ui.theme import THEME_SPECS
+
+        # 离屏 / Windows 分支：标题栏「主题」下拉菜单（macOS 走系统菜单栏，动作相同）
+        btn = window.theme_menu_btn
+        assert btn.text() == "主题"
+        menu = btn.menu()
+        assert menu is not None
+        actions = [a for a in menu.actions() if a.isCheckable()]
+        assert len(actions) == 14 == len(THEME_SPECS)
+        assert [a.data() for a in actions] == [s["id"] for s in THEME_SPECS]
+        assert [a.data() for a in actions if a.isChecked()] == [window._current_theme_id()]
+        try:
+            target = next(a for a in actions if a.data() == "dark_lacquer")
+            target.trigger()
+            qapp.processEvents()
+            assert window._current_theme_id() == "dark_lacquer"
+            assert [a.data() for a in actions if a.isChecked()] == ["dark_lacquer"]
+            # 标题栏月亮/太阳按钮快捷切换后，菜单勾选同步
+            window.theme_btn.click()
+            qapp.processEvents()
+            assert [a.data() for a in actions if a.isChecked()] == [window._current_theme_id()]
+        finally:
+            window._apply_theme_id("light_snow")
+            qapp.processEvents()
+
+    def test_native_menu_bar_can_host_theme_menu(self, fresh_window, qapp):
+        win = fresh_window
+        win._install_native_theme_menu()
+        qapp.processEvents()
+        menu = win._native_theme_menu
+        assert menu.title() == "主题"
+        actions = [a for a in menu.actions() if a.isCheckable()]
+        assert len(actions) == 14
+        assert [a.data() for a in actions if a.isChecked()] == [win._current_theme_id()]
+
+
+class TestSvgControls:
+    """下拉箭头使用 SVG 图标；菜单弹窗为圆角透明窗口。"""
+
+    def test_combo_chevron_is_svg_and_painted(self, window, qapp):
+        from pathlib import Path
+        from wfp.ui.theme import build_stylesheet
+        from wfp.ui.widgets import WheelSafeComboBox, _combo_arrow_pixmap
+
+        qss = build_stylesheet("light_snow")
+        assert "QComboBox::down-arrow {\n    image: none;" in qss
+        assert 'url("@arrow_down")' not in qss
+        asset = (
+            Path(__file__).resolve().parents[1] / "src" / "wfp" / "ui" / "assets" / "arrow_down.svg"
+        )
+        assert asset.exists()
+        combo = window.panel.entries["page_number_align"]
+        assert isinstance(combo, WheelSafeComboBox)
+        pix = _combo_arrow_pixmap("#64748B", 1.0)
+        assert not pix.isNull() and pix.width() == 12 and pix.height() == 12
+
+    def test_menus_are_rounded_translucent_windows(self, window):
+        from PySide6.QtCore import Qt
+        from wfp.ui.widgets import RoundedMenu
+
+        for menu in (window._add_menu, window.theme_menu_btn.menu()):
+            assert isinstance(menu, RoundedMenu)
+            assert menu.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            assert menu.windowFlags() & Qt.WindowType.FramelessWindowHint
+
+
+class TestResponsiveLayout:
+    """参数面板随宽度自适应（3 组 / 2 组），分割条可正常拖动。"""
+
+    def test_params_grid_adapts_to_panel_width(self, qapp):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QScrollArea
+        from wfp.ui.params_panel import ParamsPanel
+
+        panel = ParamsPanel(
+            installed_fonts=["宋体"],
+            show_template_bar=False,
+            show_footer=False,
+            enable_autosave=False,
+        )
+        try:
+            wide, narrow = panel._wide_threshold, panel._narrow_threshold
+            assert narrow < wide
+            panel.resize(wide + 40, 600)
+            panel.show()
+            qapp.processEvents()
+            assert panel._grid_pairs == 3
+            counts_wide = [grid.count() for grid, _ in panel._section_specs]
+            expected = 2 * len(panel.entries) + len(panel.checks)
+            assert sum(counts_wide) == expected
+
+            # 变窄：每行自动降为两组，控件一个不少（重排而非丢弃）
+            panel.resize(narrow + 20, 600)
+            qapp.processEvents()
+            assert panel._grid_pairs == 2
+            counts_narrow = [grid.count() for grid, _ in panel._section_specs]
+            assert sum(counts_narrow) == expected
+            assert counts_narrow == counts_wide
+
+            # 再窄：降到每行一组，仍完整铺满且不出现横向滚动条
+            panel.resize(max(220, narrow - 60), 600)
+            assert _wait_until(lambda: panel._grid_pairs == 1, timeout=2.0)
+            scroll = panel.findChild(QScrollArea)
+            assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            assert _wait_until(
+                lambda: scroll.widget().minimumSizeHint().width() <= scroll.viewport().width(),
+                timeout=2.0,
+            )
+            assert _wait_until(lambda: scroll.horizontalScrollBar().maximum() == 0, timeout=2.0)
+            assert [grid.count() for grid, _ in panel._section_specs] == counts_wide
+
+            # 再拉宽：恢复三组布局
+            panel.resize(wide + 40, 600)
+            qapp.processEvents()
+            assert panel._grid_pairs == 3
+            assert panel.entries["margin_top"].isVisible()
+        finally:
+            panel.close()
+            panel.deleteLater()
+
+    def test_splitter_drag_respects_min_and_panels_resize(self, fresh_window, qapp):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QScrollArea
+
+        win = fresh_window
+        win.resize(1220, 820)
+        win.show()
+        qapp.processEvents()
+        win._apply_splitter_defaults()
+        qapp.processEvents()
+        total = win.splitter.width()
+        assert total >= 900
+        left, right = win.splitter.sizes()
+        assert left >= win.splitter.widget(0).minimumWidth()
+        assert right >= win.splitter.widget(1).minimumWidth()
+        assert left + right + win.splitter.handleWidth() == pytest.approx(total, abs=2)
+
+        # 右侧参数区设置了最小宽度（2 组布局所需），窗口最小宽度能容纳左右两栏最小宽
+        panel = win.panel
+        assert panel.minimumWidth() == panel.min_content_width() == panel._narrow_threshold
+        assert win.minimumWidth() >= (
+            win.splitter.widget(0).minimumWidth() + panel.minimumWidth() + win.splitter.handleWidth()
+        )
+        # 默认宽度下右侧参数面板自适应选择列数，内容不会超出可用宽度被裁切
+        assert panel._grid_pairs in (2, 3)
+        assert panel.card.minimumSizeHint().width() + 26 <= panel.width()
+
+        # 往左拖到底：左栏停在最小宽度，右栏吃掉剩余空间
+        win.splitter.setSizes([200, total - 200])
+        qapp.processEvents()
+        dragged_left, dragged_right = win.splitter.sizes()
+        assert dragged_left == win.splitter.widget(0).minimumWidth()
+        assert dragged_right > right
+
+        # 往右拖到底：右栏停在最小宽度，左栏不会被挤没
+        win.splitter.setSizes([total - 200, 200])
+        qapp.processEvents()
+        dragged_left, dragged_right = win.splitter.sizes()
+        assert dragged_right == win.splitter.widget(1).minimumWidth()
+        assert dragged_left > 0
+
+        # 拖到最窄时右栏停在最小宽度，仍保持 2 组完整布局且始终不出现横向滚动条
+        assert dragged_right == panel.minimumWidth()
+        assert panel._grid_pairs == 2
+        scroll = panel.findChild(QScrollArea)
+        assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert scroll.horizontalScrollBar().maximum() == 0
+
+
+class TestDividerSplitter:
+    """左右分栏之间的可见分割线（中间一条 1px 细线，颜色跟随主题）。"""
+
+    def test_splitter_uses_visible_divider_handle(self, window, qapp):
+        from wfp.ui.widgets import DividerSplitter, _DividerHandle
+
+        splitter = window.splitter
+        assert isinstance(splitter, DividerSplitter)
+        assert splitter.handleWidth() == 10
+        handle = splitter.handle(1)
+        assert isinstance(handle, _DividerHandle)
+
+        window.show()
+        qapp.processEvents()
+        handle.repaint()
+        image = handle.grab().toImage()
+        assert image.width() == 10 and image.height() > 0
+        expected = handle._line_color(handle).name()
+        row = image.height() // 2
+        cols = [
+            x
+            for x in range(image.width())
+            if image.pixelColor(x, row).name() == expected
+        ]
+        # 只在中间画一条线，左右留白
+        assert len(cols) == 1
+        assert abs(cols[0] - image.width() // 2) <= 1
+        # 线贯穿整个手柄高度（顶部/底部也有线）
+        assert image.pixelColor(cols[0], 0).name() == expected
+        assert image.pixelColor(cols[0], image.height() - 1).name() == expected
+
+    def test_divider_color_follows_theme_switch(self, window, qapp):
+        from wfp.ui.widgets import _DividerHandle
+
+        window.show()
+        qapp.processEvents()
+        handle = window.splitter.handle(1)
+        assert isinstance(handle, _DividerHandle)
+        light = handle._line_color(handle).name()
+        try:
+            window._apply_theme_id("dark_ink")
+            qapp.processEvents()
+            handle.repaint()
+            dark = handle._line_color(handle).name()
+            assert dark != light
+            image = handle.grab().toImage()
+            row = image.height() // 2
+            cols = [
+                x
+                for x in range(image.width())
+                if image.pixelColor(x, row).name() == dark
+            ]
+            assert len(cols) == 1
+            assert image.pixelColor(cols[0], 0).name() == dark
+        finally:
+            window._apply_theme_id("light_snow")
+            qapp.processEvents()

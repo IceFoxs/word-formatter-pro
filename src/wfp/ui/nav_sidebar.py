@@ -123,10 +123,6 @@ class NavSidebar(QFrame):
         self.toggle_btn.clicked.connect(self.toggle_collapsed)
         outer.addWidget(self.toggle_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
-        self.section_label = QLabel("功能模块", self)
-        self.section_label.setObjectName("NavSectionLabel")
-        outer.addWidget(self.section_label)
-
         self._item_layout = QVBoxLayout()
         self._item_layout.setContentsMargins(0, 0, 0, 0)
         self._item_layout.setSpacing(4)
@@ -209,7 +205,6 @@ class NavSidebar(QFrame):
         self.setUpdatesEnabled(False)
         try:
             self.setFixedWidth(NAV_COLLAPSED_WIDTH if collapsed else NAV_EXPANDED_WIDTH)
-            self.section_label.setVisible(not collapsed)
             for button in self._items.values():
                 button.set_collapsed(collapsed)
             self.settings_btn.set_collapsed(collapsed)

@@ -221,6 +221,12 @@ def write_assets() -> None:
     for name, svg in NAV_ICON_SVGS.items():
         (ASSETS / name).write_text(svg, encoding="utf-8")
     make_check_asset().save(ASSETS / "check.png")
+    (ASSETS / "arrow_down.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" '
+        'fill="none" stroke="#000000" stroke-width="2" stroke-linecap="round" '
+        'stroke-linejoin="round">\n  <path d="M6 9.5l6 6 6-6"/>\n</svg>\n',
+        encoding="utf-8",
+    )
     make_arrow_down_asset().save(ASSETS / "arrow_down.png")
     make_arrow_down_asset(color=(148, 163, 184, 255)).save(ASSETS / "arrow_down_light.png")
 

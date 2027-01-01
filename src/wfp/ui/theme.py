@@ -124,13 +124,6 @@ QLabel#ThemeGroupTitle {
     padding: 8px 2px 2px 2px;
     background: transparent;
 }
-QLabel#NavSectionLabel {
-    color: @text_faint;
-    font-size: 11px;
-    font-weight: 600;
-    padding: 4px 6px 2px 6px;
-    background: transparent;
-}
 QPushButton#NavItem {
     background: transparent;
     border: none;
@@ -258,6 +251,26 @@ QPushButton#AccentButton:disabled {
     background: @surface_alt;
     border-color: @border_button_disabled;
 }
+QPushButton#TitleMenuButton {
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    color: @text_body;
+    font-size: 12.5px;
+    padding: 0px 26px 0px 12px;
+}
+QPushButton#TitleMenuButton::menu-indicator {
+    image: none;
+    width: 0px;
+    height: 0px;
+}
+QPushButton#TitleMenuButton:hover {
+    background: @link_hover_bg;
+    color: @text_strong;
+}
+QPushButton#TitleMenuButton:pressed {
+    background: @link_pressed_bg;
+}
 QPushButton#PrimaryButton {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 @grad_from, stop:1 @grad_to);
     color: #FFFFFF;
@@ -334,8 +347,9 @@ QComboBox::drop-down {
     border: none;
     background: transparent;
 }
+/* 下拉箭头由 WheelSafeComboBox 用 arrow_down.svg 自绘（颜色随主题），这里不再绘制 QSS 图片 */
 QComboBox::down-arrow {
-    image: url("@arrow_down");
+    image: none;
     width: 12px;
     height: 12px;
 }
@@ -447,6 +461,10 @@ QTableWidget#FileTable::item:hover {
 QTableWidget#FileTable::item:selected {
     background: @primary_soft2_bg;
     color: @text_strong;
+}
+QTableWidget#FileTable QHeaderView {
+    background: transparent;
+    border: none;
 }
 QTableWidget#FileTable QHeaderView::section {
     background: transparent;

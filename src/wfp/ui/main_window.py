@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication, QIcon
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -42,11 +42,12 @@ from ..platform.paths import unique_output_path
 from ..version import APP_TITLE, __version__
 from .app_log import app_log
 from .detail_dialog import FileDetailDialog
-from .help_text import build_help_text, warning_message
+from .help_text import build_help_text, should_confirm_processing, warning_message
 from .nav_sidebar import NavSidebar
 from .params_panel import ParamsPanel
 from .template_dialog import SettingsDialog
 from .update_manager import UpdateManager
+from .theme_presets import THEME_SPECS
 from .theme import (
     apply_theme,
     apply_window_theme,
@@ -66,7 +67,9 @@ from .widgets import (
     FILE_STATUS_ROLE,
     FILE_STATUS_TEXT,
     CardFrame,
+    DividerSplitter,
     ElidedLabel,
+    RoundedMenu,
     FileTableWidget,
     MenuButton,
     WinWindowControls,
@@ -110,6 +113,7 @@ class MainWindow(QMainWindow):
         self._titlebar_timer.setInterval(0)
         self._titlebar_timer.timeout.connect(self._fill_native_titlebar_area)
         self._build_ui()
+        self._apply_layout_minimum_width()
         self.update_manager = UpdateManager(self, log_callback=self.append_app_log)
         self.update_manager.install_finished.connect(self._on_update_install_finished)
         self._refresh_output_dir_label()
@@ -148,6 +152,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
+        self._init_theme_actions()
         if self._use_native_titlebar:
             # 原生标题栏由系统绘制圆角与阴影，这里不再自绘边框
             central = QWidget(self)
@@ -160,6 +165,9 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(*root_margins)
         root.setSpacing(0)
         root.addWidget(self._build_top_bar())
+        if self._use_native_titlebar:
+            # macOS：沿用系统顶部菜单栏，增加「主题」菜单切换 14 套内置主题
+            self._install_native_theme_menu()
 
         # 左侧导航栏 + 右侧模块页面容器：支持收起/展开侧边栏，页面按模块切换
         workspace = QWidget(central)
@@ -182,7 +190,7 @@ class MainWindow(QMainWindow):
         body_layout = QVBoxLayout(body)
         body_layout.setContentsMargins(12, 12, 12, 12)
         body_layout.setSpacing(0)
-        self.splitter = QSplitter(Qt.Orientation.Horizontal, body)
+        self.splitter = DividerSplitter(Qt.Orientation.Horizontal, body)
         self.splitter.setChildrenCollapsible(False)
         self.splitter.setHandleWidth(10)
         self.splitter.addWidget(self._build_left_panel())
@@ -270,6 +278,16 @@ class MainWindow(QMainWindow):
         layout.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
 
         layout.addStretch(1)
+
+        if not self._use_native_titlebar:
+            # Windows / Linux 无原生菜单栏：在标题栏提供与 macOS 菜单栏一致的「主题」下拉菜单
+            self.theme_menu_btn = MenuButton("主题", bar)
+            self.theme_menu_btn.setObjectName("TitleMenuButton")
+            self.theme_menu_btn.setToolTip("切换主题（14 套内置主题）")
+            self.theme_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.theme_menu_btn.setFixedHeight(30)
+            self.theme_menu_btn.setMenu(self._build_theme_menu(self.theme_menu_btn))
+            layout.addWidget(self.theme_menu_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # 主题切换按钮位于设置按钮左侧
         self.theme_btn = QPushButton(bar)
@@ -440,7 +458,7 @@ class MainWindow(QMainWindow):
 
     def _build_left_panel(self) -> QWidget:
         left = QWidget(self)
-        left.setMinimumWidth(440)
+        left.setMinimumWidth(370)
         layout = QVBoxLayout(left)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
@@ -452,8 +470,8 @@ class MainWindow(QMainWindow):
         tab_layout = QHBoxLayout(tab_switch)
         tab_layout.setContentsMargins(4, 4, 4, 4)
         tab_layout.setSpacing(4)
-        self.tab_file_btn = QPushButton("文件批量处理", tab_switch)
-        self.tab_text_btn = QPushButton("直接输入文本", tab_switch)
+        self.tab_file_btn = QPushButton("文档处理", tab_switch)
+        self.tab_text_btn = QPushButton("文本处理", tab_switch)
         self._tab_group = QButtonGroup(self)
         self._tab_group.setExclusive(True)
         for btn in (self.tab_file_btn, self.tab_text_btn):
@@ -544,7 +562,7 @@ class MainWindow(QMainWindow):
         self.add_files_btn = MenuButton("添加文件", card)
         self.add_files_btn.setObjectName("AccentButton")
         self.add_files_btn.setToolTip("添加文件或文件夹到待处理列表")
-        self._add_menu = QMenu(self.add_files_btn)
+        self._add_menu = RoundedMenu(self.add_files_btn)
         self._act_add_files = self._add_menu.addAction("添加文件…")
         self._act_add_files.triggered.connect(lambda _=False: self._add_files())
         self._act_add_folder = self._add_menu.addAction("添加文件夹…")
@@ -601,7 +619,7 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        heading = QLabel("直接输入文本", card)
+        heading = QLabel("文本处理", card)
         heading.setObjectName("CardHeading")
         header.addWidget(heading)
         hint = QLabel("按 TXT 规则排版，自动 A4", card)
@@ -673,6 +691,21 @@ class MainWindow(QMainWindow):
         self._session_output_dir = None
         self._refresh_output_dir_label()
 
+    def _apply_layout_minimum_width(self) -> None:
+        """窗口最小宽度至少要容纳左侧功能区 + 右侧参数区最小宽度 + 周边留白。
+
+        否则左右栏最小宽之和会超过分割条可用宽度，导致分割条被锁死拖不动。
+        """
+        left_min = self.splitter.widget(0).minimumWidth()
+        right_min = self.panel.minimumWidth()
+        # 周边固定占用：workspace 左右留白 13×2 + 间距 16 + 侧栏展开 188 + body 左右 12×2 + 分割条手柄 10
+        chrome = 13 * 2 + 16 + 188 + 12 * 2 + 10
+        needed = left_min + right_min + chrome + 12
+        min_w, min_h = self.minimumWidth(), self.minimumHeight()
+        self.setMinimumSize(max(min_w, needed), min_h)
+        if self.width() < needed:
+            self.resize(needed, self.height())
+
     def _build_right_panel(self) -> QWidget:
         self.panel = ParamsPanel(
             installed_fonts=self.installed_fonts,
@@ -680,7 +713,8 @@ class MainWindow(QMainWindow):
             on_help=self._on_help,
             parent=self,
         )
-        self.panel.setMinimumWidth(560)
+        # 右侧参数区设置最小宽度（2 组「标签 + 控件」完整显示所需），避免被拖窄后布局变形
+        self.panel.setMinimumWidth(self.panel.min_content_width())
         return self.panel
 
     # ------------------------------------------------------------------ startup info
@@ -729,9 +763,12 @@ class MainWindow(QMainWindow):
         if total <= 0:
             sidebar_width = self.nav_sidebar.width() if hasattr(self, "nav_sidebar") else 0
             total = max(1, self.width() - sidebar_width - 13 * 2 - 12)
-        # 左侧「文档处理列表」功能区加宽（约 44%，最小 460），右侧参数面板保留足够宽度
-        left = max(460, int(total * 0.44))
-        left = min(left, max(460, total - 540))
+        # 左右栏最小宽度要小于分割条可用宽度，否则 QSplitter 拖不动（被最小宽度锁死）
+        left_min, right_min = self.splitter.widget(0).minimumWidth(), self.panel.minimumWidth()
+        # 左侧「文档处理列表」功能区略宽（约 44%），右侧参数面板保留足够宽度
+        left = max(left_min, int(total * 0.44))
+        if total - left < right_min:
+            left = max(left_min, total - right_min)
         self.splitter.setSizes([left, max(1, total - left)])
 
     def _reset_layout(self) -> None:
@@ -784,6 +821,54 @@ class MainWindow(QMainWindow):
             icon.addPixmap(pixmap, qicon_mode, QIcon.State.Off)
         button.setIcon(icon)
 
+    def _init_theme_actions(self) -> None:
+        """创建 14 套主题的互斥菜单动作（macOS 系统菜单栏与 Windows 标题栏菜单共用）。"""
+        self._theme_actions: dict = {}
+        self._theme_action_group = QActionGroup(self)
+        self._theme_action_group.setExclusive(True)
+        current = self._current_theme_id()
+        for spec in THEME_SPECS:
+            theme_id = spec["id"]
+            action = QAction(theme_display_name(theme_id), self)
+            action.setCheckable(True)
+            action.setChecked(theme_id == current)
+            action.setData(theme_id)
+            action.triggered.connect(
+                lambda _=False, tid=theme_id: self._apply_theme_id(tid)
+            )
+            self._theme_action_group.addAction(action)
+            self._theme_actions[theme_id] = action
+
+    def _populate_theme_menu(self, menu: QMenu) -> None:
+        previous_mode = None
+        for spec in THEME_SPECS:
+            mode = spec.get("mode", "light")
+            if previous_mode is not None and mode != previous_mode:
+                menu.addSeparator()
+            previous_mode = mode
+            action = self._theme_actions.get(spec["id"])
+            if action is not None:
+                menu.addAction(action)
+
+    def _build_theme_menu(self, parent=None) -> QMenu:
+        menu = RoundedMenu(parent or self)
+        self._populate_theme_menu(menu)
+        return menu
+
+    def _install_native_theme_menu(self) -> None:
+        """macOS 系统菜单栏增加「主题」菜单（Qt 会自动移到屏幕顶部菜单栏）。"""
+        menu_bar = self.menuBar()
+        self._native_theme_menu = menu_bar.addMenu("主题")
+        self._populate_theme_menu(self._native_theme_menu)
+
+    def _sync_theme_actions(self, theme_id: str) -> None:
+        actions = getattr(self, "_theme_actions", None)
+        if not actions:
+            return
+        action = actions.get(normalize_theme_id(theme_id))
+        if action is not None and not action.isChecked():
+            action.setChecked(True)
+
     def _toggle_theme_mode(self) -> None:
         target = "dark" if self._current_theme_mode() == "light" else "light"
         self._apply_theme_mode(target)
@@ -812,6 +897,7 @@ class MainWindow(QMainWindow):
         self.log_view.viewport().update()
         self.file_list.viewport().update()
         self.update()
+        self._sync_theme_actions(target)
         if target != current_id:
             if target_mode != theme_mode(current_id):
                 self.append_app_log(f"已切换为{'深色' if target_mode == 'dark' else '浅色'}模式。")
@@ -1117,7 +1203,7 @@ class MainWindow(QMainWindow):
             return
         output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
         has_output = bool(output) and Path(output).exists()
-        menu = QMenu(self)
+        menu = RoundedMenu(self)
         act_detail = menu.addAction("查看处理详情…")
         act_detail.triggered.connect(lambda _=False, p=path: self._show_file_detail(p))
         menu.addSeparator()
@@ -1162,17 +1248,6 @@ class MainWindow(QMainWindow):
         if self.is_processing:
             QMessageBox.information(self, "提示", "正在处理中，请稍候...")
             return
-        reply = QMessageBox.question(
-            self,
-            "处理前重要提示",
-            warning_message(),
-            QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Ok,
-        )
-        if reply != QMessageBox.StandardButton.Ok:
-            self.append_log("用户已取消操作。")
-            return
-
         active_tab_index = 0 if self.tab_file_btn.isChecked() else 1
         collected_config = self.panel.collect_config()
         file_list: List[str] = []
@@ -1187,6 +1262,19 @@ class MainWindow(QMainWindow):
             text_content = self.text_input.toPlainText().strip()
             if not text_content:
                 QMessageBox.warning(self, "警告", "文本框内容为空！")
+                return
+
+        # 只有本次任务真的会调用 Word/WPS 时才弹出处理前确认
+        if should_confirm_processing(file_list, text_mode=active_tab_index == 1):
+            reply = QMessageBox.question(
+                self,
+                "处理前重要提示",
+                warning_message(),
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Ok,
+            )
+            if reply != QMessageBox.StandardButton.Ok:
+                self.append_log("用户已取消操作。")
                 return
 
         output_dir_path = self._effective_output_dir()

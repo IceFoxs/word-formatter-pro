@@ -18,7 +18,6 @@ from .core import (
 from .legacy import (
     IS_WINDOWS,
     LegacyConversionUnavailable,
-    SofficeConverter,
     WPSAppManager,
     com_available,
     initialize_com_for_thread,
@@ -28,7 +27,6 @@ from .legacy import (
 __all__ = [
     "WordProcessor",
     "LegacyConversionUnavailable",
-    "SofficeConverter",
     "WPSAppManager",
     "IS_WINDOWS",
     "com_available",

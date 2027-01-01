@@ -20,7 +20,6 @@ from wfp.config import (
 )
 from wfp.engine.core import (
     LegacyConversionUnavailable,
-    SofficeConverter,
     WordProcessor,
 )
 from wfp.platform import config_store
@@ -134,37 +133,50 @@ class TestTempAndConversion:
         finally:
             processor._cleanup_temp_files()
 
-    def test_missing_soffice_marks_legacy_conversion_skipped(self):
-        class MissingConverter:
-            available = False
-
-        processor = WordProcessor(DEFAULT_CONFIG.copy())
-        processor.soffice_converter = MissingConverter()
-        with pytest.raises(LegacyConversionUnavailable):
-            processor._convert_legacy_with_soffice("legacy.doc", "unused.docx")
-
-    def test_format_document_skips_wps_when_soffice_missing(self, tmp_path):
-        class MissingConverter:
-            available = False
-
+    def test_legacy_skipped_without_wps_com(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(WordProcessor, "_com_available", staticmethod(lambda: False))
         source = tmp_path / "legacy.wps"
         source.write_bytes(b"not a real wps file")
         processor = WordProcessor(DEFAULT_CONFIG.copy())
-        processor.soffice_converter = MissingConverter()
         with pytest.raises(LegacyConversionUnavailable):
             processor.format_document(str(source), str(tmp_path / "legacy_formatted.docx"))
+
+    def test_legacy_doc_com_failure_is_skipped(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(WordProcessor, "_com_available", staticmethod(lambda: True))
+
+        def boom(self, input_path, temp_docx_path):
+            raise RuntimeError("模拟 WPS 启动失败")
+
+        monkeypatch.setattr(WordProcessor, "_convert_legacy_with_com", boom)
+        source = tmp_path / "legacy.doc"
+        source.write_bytes(b"not a real doc file")
+        processor = WordProcessor(DEFAULT_CONFIG.copy())
+        with pytest.raises(LegacyConversionUnavailable):
+            processor.convert_to_docx(str(source))
 
     def test_unsupported_extension_raises_value_error(self, tmp_path):
         processor = WordProcessor(DEFAULT_CONFIG.copy())
         with pytest.raises(ValueError, match="不支持的文件格式"):
             processor.convert_to_docx(str(tmp_path / "data.pdf"))
 
-    def test_legacy_doc_via_soffice_when_available(self, tmp_path):
-        converter = SofficeConverter()
-        if not converter.available:
-            pytest.skip("LibreOffice soffice is not available")
-        # LibreOffice path is optional; only asserted structurally when installed.
-        assert os.path.isfile(converter.soffice_path)
+    def test_docx_preprocessing_does_not_use_com(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(WordProcessor, "_com_available", staticmethod(lambda: True))
+        called = []
+        monkeypatch.setattr(
+            WordProcessor, "_convert_legacy_with_com", lambda *a, **k: called.append(a)
+        )
+
+        def fail_get_app(self):
+            raise AssertionError("docx must not launch Word/WPS")
+
+        monkeypatch.setattr(WordProcessor, "_get_wps_app", fail_get_app)
+        source = make_simple_docx(tmp_path / "plain.docx", ["标题", "正文"])
+        output = tmp_path / "out.docx"
+        processor = WordProcessor(DEFAULT_CONFIG.copy())
+        processor.format_document(str(source), str(output))
+        processor._cleanup_temp_files()
+        assert output.exists()
+        assert not called
 
     def test_docx_source_is_not_modified(self, tmp_path):
         from docx.enum.text import WD_ALIGN_PARAGRAPH

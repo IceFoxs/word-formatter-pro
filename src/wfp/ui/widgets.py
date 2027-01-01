@@ -21,18 +21,72 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QMenu,
     QPushButton,
     QSizePolicy,
+    QSplitter,
+    QSplitterHandle,
     QVBoxLayout,
     QWidget,
 )
 
 
+_COMBO_ARROW_CACHE: dict = {}
+
+
+def _combo_arrow_pixmap(color: str, dpr: float, size: int = 12) -> QPixmap:
+    """Render the chevron SVG for a combo drop-down, cached per color / dpr / size."""
+    key = (str(color).lower(), round(float(dpr), 2), size)
+    pixmap = _COMBO_ARROW_CACHE.get(key)
+    if pixmap is None:
+        from .theme import render_svg_pixmap
+
+        if len(_COMBO_ARROW_CACHE) > 160:
+            _COMBO_ARROW_CACHE.clear()
+        pixmap = render_svg_pixmap("arrow_down.svg", size, size, dpr, color=color)
+        _COMBO_ARROW_CACHE[key] = pixmap
+    return pixmap
+
+
 class WheelSafeComboBox(QComboBox):
-    """Combo box that ignores mouse-wheel events so page scrolling never edits it."""
+    """Combo box that ignores mouse-wheel events and paints an SVG chevron arrow."""
 
     def wheelEvent(self, event):  # noqa: N802 (Qt naming)
         event.ignore()
+
+    def paintEvent(self, event):  # noqa: N802 (Qt naming)
+        super().paintEvent(event)
+        from .theme import current_theme_id, tokens_for
+
+        tokens = tokens_for(current_theme_id())
+        if not self.isEnabled():
+            color = tokens.get("text_disabled", "#94A3B8")
+        elif self.underMouse():
+            color = tokens.get("text_body", tokens.get("text", "#1E293B"))
+        else:
+            color = tokens.get("text_muted", "#64748B")
+        dpr = float(self.devicePixelRatioF() or 1.0)
+        size = 12
+        pixmap = _combo_arrow_pixmap(color, dpr, size)
+        painter = QPainter(self)
+        # 与 QSS 中 QComboBox::drop-down（宽 20px、贴右）对齐，箭头居中绘制
+        x = self.width() - 20 + (20 - size) // 2
+        y = (self.height() - size) // 2
+        painter.drawPixmap(QPointF(x, y), pixmap)
+        painter.end()
+
+
+class RoundedMenu(QMenu):
+    """QMenu with a translucent frameless window so QSS border-radius renders real rounded corners."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
 
 class PlaceholderListWidget(QListWidget):
@@ -254,6 +308,8 @@ class CollapsibleSection(QWidget):
         self.grid.setContentsMargins(0, 2, 0, 2)
         self.grid.setHorizontalSpacing(9)
         self.grid.setVerticalSpacing(8)
+        # 参数分区网格每行最多三组「标签 + 控件」：列 0/2/4 为标签，1/3/5 为输入控件
+        # （窄宽度时参数面板会自动换成每行两组，只用到前四列）
         self.grid.setColumnStretch(1, 1)
         self.grid.setColumnStretch(3, 1)
         self.grid.setColumnStretch(5, 1)
@@ -590,6 +646,42 @@ class FileStatusDelegate(QStyledItemDelegate):
         painter.setFont(font)
         painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
         painter.restore()
+
+
+class _DividerHandle(QSplitterHandle):
+    """分割条手柄：在正中画一条 1px 细线，颜色取自调色板（随主题切换自动重绘）。"""
+
+    @staticmethod
+    def _line_color(handle: "QSplitterHandle") -> QColor:
+        """在主题边框色与加深一档的边框色之间取中，既有结构感又不喧宾夺主。"""
+        palette = handle.palette()
+        base = palette.color(QPalette.ColorRole.Mid)
+        deeper = palette.color(QPalette.ColorRole.Dark)
+        ratio = 0.5
+        return QColor(
+            round(base.red() + (deeper.red() - base.red()) * ratio),
+            round(base.green() + (deeper.green() - base.green()) * ratio),
+            round(base.blue() + (deeper.blue() - base.blue()) * ratio),
+            round(base.alpha() + (deeper.alpha() - base.alpha()) * ratio),
+        )
+
+    def paintEvent(self, event):  # noqa: N802 (Qt naming)
+        painter = QPainter(self)
+        painter.setPen(QPen(self._line_color(self), 1))
+        if self.orientation() == Qt.Orientation.Horizontal:
+            x = max(0, (self.width() - 1) // 2)
+            painter.drawLine(x, 0, x, self.height() - 1)
+        else:
+            y = max(0, (self.height() - 1) // 2)
+            painter.drawLine(0, y, self.width() - 1, y)
+        painter.end()
+
+
+class DividerSplitter(QSplitter):
+    """左右/上下分栏的分割容器：仍可拖动调整，但中间会绘制一条可见的分割线。"""
+
+    def createHandle(self) -> QSplitterHandle:  # noqa: N802 (Qt naming)
+        return _DividerHandle(self.orientation(), self)
 
 
 class FileTableWidget(QTableWidget):

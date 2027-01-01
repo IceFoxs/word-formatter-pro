@@ -123,7 +123,7 @@ class FormatWorker(QObject):
                             "index": index,
                             "status": "skipped",
                             "input": input_path,
-                            "message": "旧格式文件，暂不支持直接转换",
+                            "message": "旧格式文件，当前环境无法转换（仅 Windows 支持 WPS/Word 转换）",
                             "details": "\n".join(self._file_log_buffer or []),
                         }
                     )

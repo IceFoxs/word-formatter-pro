@@ -44,7 +44,8 @@ word-formatter-pro/
 │  ├─ cli.py                    # 命令行：wfp format ... / wfp gui
 │  ├─ engine/
 │  │  ├─ core.py                # WordProcessor：排版引擎（无 GUI 依赖）
-│  │  └─ legacy.py              # WPS/Word COM、LibreOffice soffice 转换
+│  │  ├─ docx_preprocess.py     # 纯 Python 预处理：接受修订、自动编号转文本
+│  │  └─ legacy.py              # Windows WPS/Word COM（仅 .doc/.wps 旧格式转换）
 │  ├─ platform/
 │  │  ├─ config_store.py        # ~/hs-words 配置/主题/下载目录解析/输出目录设置，配置迁移
 │  │  ├─ paths.py               # 输出文件命名（重名自动追加 _1/_2 后缀，不覆盖已有文件）
@@ -121,9 +122,11 @@ QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q
 - **首次启动**：若无用户配置，会读取可执行文件同目录或当前目录的 `default_config.json`；都不存在则使用随附默认值（`use_custom_english_font=true`）。
 - **自动保存**：任意参数修改（含恢复默认）在停顿约 0.45 秒后自动写入上述用户配置目录的 `config.json`，关闭窗口时立即落盘。
 - **字体回退**：默认配置的中文字体（方正小标宋简体、仿宋_GB2312、楷体_GB2312 等）在 macOS 上通常缺失。程序启动时用 `QFontDatabase` 枚举系统字体，按 `wfp/platform/fonts.py` 的映射表自动回退（如 方正小标宋简体 → Songti SC、仿宋_GB2312 → STFangsong、楷体_GB2312 → Kaiti SC），并在日志中列出替换结果。**不捆绑任何商业字体**。命令行（`wfp format`）不启用字体回退，直接写入配置字体名。
+- **文档预处理（不调用外部程序）**：`.docx` 的接受修订、自动编号转文本（含多级编号、样式编号、中文/罗马/字母等编号格式）由 `docx_preprocess.py` 用 python-docx/lxml 自行完成；`.txt/.md` 直接由 python-docx 生成。任何情况下都不会启动 Word/WPS/LibreOffice 处理 `.docx`。
 - **旧格式 `.doc/.wps`**：
-  - Windows：优先 WPS/Word COM（`KWPS.Application` → `Word.Application`）转换及预处理（接受修订、自动编号转文本）；失败回退 LibreOffice。
-  - macOS：不调用 COM，使用 LibreOffice `soffice` 无头转换；未安装 LibreOffice 时计入"跳过"。
+  - Windows：尝试 WPS/Word COM（`KWPS.Application` → `Word.Application`）转换为 `.docx`；若转换失败或未安装，计入"跳过"（不调用 LibreOffice）。
+  - macOS/Kylin/Linux：无法自行解析旧格式且不调用外部程序，直接计入"跳过"，`.docx/.txt/.md` 正常处理。
+  - 处理前确认弹窗仅在 Windows 且本次任务真正会调用 WPS/Word（列表含 `.doc/.wps`）时出现；纯 `.docx/.txt/.md` 或文本处理不弹出。
 - **拖拽**：PySide6 原生拖拽，macOS 与 Windows 均可拖入文件/文件夹。
 
 ## 打包发布
