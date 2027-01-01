@@ -10,10 +10,10 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -43,11 +43,13 @@ from .help_text import (
     TABLE_HELP,
     TITLE_HELP,
 )
+from .rename_dialog import TemplateRenameDialog
 from .theme import normalize_theme_id, render_svg_pixmap, tokens_for
 from .widgets import (
     CardFrame,
     CollapsibleSection,
     ElidedLabel,
+    RoundedMenu,
     WheelSafeComboBox,
     make_hline,
 )
@@ -120,6 +122,9 @@ class ParamsPanel(QWidget):
         self.template_combo.setMaxVisibleItems(16)
         self.template_combo.setToolTip("选择模板后立即套用到下方全部参数")
         self.template_combo.currentIndexChanged.connect(self._on_template_selected)
+        combo_view = self.template_combo.view()
+        combo_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        combo_view.customContextMenuRequested.connect(self._on_template_context_menu)
         row.addWidget(self.template_combo, 1)
 
         self.save_template_btn = QPushButton("新建模板", bar)
@@ -172,7 +177,7 @@ class ParamsPanel(QWidget):
             self.save_template_btn.setToolTip(f"把当前参数保存到模板“{current}”，覆盖其原配置")
         else:
             self.save_template_btn.setText("新建模板")
-            self.save_template_btn.setToolTip("把当前参数保存为一个新模板")
+            self.save_template_btn.setToolTip("把当前参数保存为一个新模板（自动命名为“我的模板 N”）")
 
     def _on_template_selected(self, index: int) -> None:
         if self._template_refreshing or index < 0:
@@ -212,24 +217,8 @@ class ParamsPanel(QWidget):
             self._log(f"已更新配置模板：“{current}”（{path}）")
             QMessageBox.information(self, "保存成功", f"已更新配置模板：“{current}”")
             return
-        default_name = template_store.unique_template_name("我的模板")
-        text, ok = QInputDialog.getText(self, "新建模板", "模板名称：", text=default_name)
-        if not ok:
-            return
-        ok_name, message = template_store.validate_template_name(text)
-        if not ok_name:
-            QMessageBox.warning(self, "名称无效", message)
-            return
-        name = text.strip()
-        if template_store.template_exists(name):
-            answer = QMessageBox.question(
-                self,
-                "覆盖确认",
-                f"已存在名为“{name}”的模板，是否覆盖？",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
-                return
+        # 新建模板：不再弹名称输入框，直接自动生成唯一名称保存并选中
+        name = template_store.unique_template_name("我的模板")
         try:
             path = template_store.save_template(name, self.collect_config())
         except Exception as exc:  # noqa: BLE001
@@ -237,7 +226,45 @@ class ParamsPanel(QWidget):
             return
         self.refresh_templates(select_name=name)
         self._log(f"已保存配置模板：“{name}”（{path}）")
-        QMessageBox.information(self, "保存成功", f"已保存配置模板：“{name}”\n{path}")
+
+    def _on_template_context_menu(self, pos) -> None:
+        """模板下拉列表项右键菜单：重命名该模板。"""
+        view = self.template_combo.view()
+        index = view.indexAt(pos)
+        if not index.isValid():
+            return
+        name = self.template_combo.itemData(index.row())
+        if not name:
+            return
+        self.template_combo.setCurrentIndex(index.row())
+        menu = RoundedMenu(view)
+        act_rename = menu.addAction("重命名…")
+        chosen = menu.exec(view.viewport().mapToGlobal(pos))
+        if chosen is act_rename:
+            self._on_rename_template_clicked()
+
+    def _on_rename_template_clicked(self) -> None:
+        current = self._current_template_name()
+        if not current or not template_store.template_exists(current):
+            self.refresh_templates()
+            return
+        dialog = TemplateRenameDialog(self, current)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        new_name = dialog.new_name
+        if not new_name or new_name == current:
+            return
+        try:
+            renamed = template_store.rename_template(current, new_name)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "重命名失败", str(exc))
+            return
+        if not renamed:
+            QMessageBox.warning(self, "重命名失败", f"模板“{current}”不存在或已被删除。")
+            self.refresh_templates()
+            return
+        self.refresh_templates(select_name=new_name)
+        self._log(f"已将模板“{current}”重命名为“{new_name}”")
 
     # ------------------------------------------------------------------ UI skeleton
     def _build_ui(self) -> None:

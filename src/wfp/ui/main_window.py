@@ -270,26 +270,6 @@ class MainWindow(QMainWindow):
         self.sidebar_toggle_btn.setAccessibleName("收起侧边栏")
         layout.addWidget(self.sidebar_toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        icon_label = QLabel(bar)
-        icon_label.setObjectName("AppLogo")
-        # 与系统原生红绿灯（直径约 12pt）协调，Logo 使用较小尺寸
-        logo_size = 20 if self._use_native_titlebar else 28
-        icon_label.setFixedSize(logo_size, logo_size)
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        dpr = float(self.devicePixelRatioF() or 1.0)
-        icon_label.setPixmap(render_svg_pixmap("app_icon.svg", logo_size, logo_size, dpr))
-        layout.addWidget(icon_label, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        title = QLabel(APP_TITLE, bar)
-        title.setObjectName("AppTitle")
-        layout.addWidget(title, 0, Qt.AlignmentFlag.AlignVCenter)
-
-        chip = QLabel(f"v{__version__}", bar)
-        chip.setObjectName("VersionChip")
-        chip.setFixedHeight(22)
-        chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
-
         layout.addStretch(1)
 
         if not self._use_native_titlebar:

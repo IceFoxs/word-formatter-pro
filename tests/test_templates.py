@@ -9,11 +9,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QLabel, QMessageBox
 
 from wfp.config import DEFAULT_CONFIG
 from wfp.platform import config_store, templates as template_store
+from wfp.ui import template_dialog as template_dialog_module
 from wfp.ui.app import create_app
+from wfp.ui.rename_dialog import TemplateRenameDialog
 from wfp.ui.template_dialog import SettingsDialog
 
 
@@ -256,7 +258,7 @@ class TestSettingsDialog:
         assert dialog.template_list.count() == 0
         assert dialog.save_btn.isEnabled() is False
         assert dialog.apply_btn.isEnabled() is False
-        assert dialog.rename_btn.isEnabled() is False
+        assert not hasattr(dialog, "rename_btn")
         assert dialog.delete_btn.isEnabled() is False
         assert dialog.save_as_btn.isEnabled() is True
         # 编辑器包含主界面全部参数与 6 个可折叠分区
@@ -319,10 +321,35 @@ class TestSettingsDialog:
         assert template_store.load_template("新模板")["margin_top"] == pytest.approx(2.75)
         assert dialog._selected_name() == "新模板"
 
-        # 重命名
-        prompts = iter(["新模板改"])
-        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: (next(prompts), True)))
-        dialog.rename_btn.click()
+        # 重命名：模板列表项右键菜单 → 重命名（不再有独立按钮）
+        class _FakeRenameDialog:
+            def __init__(self, parent, old_name):
+                self.old_name = old_name
+                self.new_name = "新模板改"
+
+            def exec(self):
+                return QDialog.DialogCode.Accepted
+
+        class _FakeMenu:
+            def __init__(self, *a, **k):
+                self.token = object()
+                self.text = ""
+
+            def addAction(self, text):
+                self.text = text
+                return self.token
+
+            def exec(self, *a):
+                return self.token
+
+        monkeypatch.setattr(template_dialog_module, "TemplateRenameDialog", _FakeRenameDialog)
+        monkeypatch.setattr(template_dialog_module, "RoundedMenu", _FakeMenu)
+        assert not hasattr(dialog, "rename_btn")
+        dialog.nav_list.setCurrentRow(_nav_row(dialog, "配置模板"))
+        qapp.processEvents()
+        item = dialog.template_list.currentItem()
+        assert item is not None and item.data(Qt.ItemDataRole.UserRole) == "新模板"
+        dialog._on_template_context_menu(dialog.template_list.visualItemRect(item).center())
         assert template_store.load_template("新模板") is None
         assert template_store.load_template("新模板改") is not None
         assert dialog._selected_name() == "新模板改"
@@ -346,18 +373,113 @@ class TestSettingsDialog:
         template_store.save_template("甲", dict(DEFAULT_CONFIG))
         template_store.save_template("乙", dict(DEFAULT_CONFIG))
         warnings = []
+
+        class _ConflictRenameDialog:
+            def __init__(self, parent, old_name):
+                self.old_name = old_name
+                self.new_name = "乙"
+
+            def exec(self):
+                return QDialog.DialogCode.Accepted
+
+        class _FakeMenu:
+            def __init__(self, *a, **k):
+                self.token = object()
+
+            def addAction(self, text):
+                return self.token
+
+            def exec(self, *a):
+                return self.token
+
+        monkeypatch.setattr(template_dialog_module, "TemplateRenameDialog", _ConflictRenameDialog)
+        monkeypatch.setattr(template_dialog_module, "RoundedMenu", _FakeMenu)
         monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
-        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("乙", True)))
         dialog = self._make(DEFAULT_CONFIG, [])
         dialog.show()
+        dialog.nav_list.setCurrentRow(_nav_row(dialog, "配置模板"))
+        qapp.processEvents()
         for row in range(dialog.template_list.count()):
             if dialog.template_list.item(row).data(Qt.ItemDataRole.UserRole) == "甲":
                 dialog.template_list.setCurrentRow(row)
                 break
         assert dialog._selected_name() == "甲"
-        dialog.rename_btn.click()
-        assert warnings and "已存在" in warnings[0][2]
+        item = dialog.template_list.currentItem()
+        dialog._on_template_context_menu(dialog.template_list.visualItemRect(item).center())
+        assert warnings and "重命名失败" in warnings[0][1]
         assert template_store.template_exists("甲")
+
+    def test_rename_context_menu_ignores_empty_area(self, qapp, tpl_dir, monkeypatch):
+        from PySide6.QtCore import QPoint
+
+        template_store.save_template("甲", dict(DEFAULT_CONFIG))
+        dialog = self._make(DEFAULT_CONFIG, [])
+        dialog.show()
+        dialog.nav_list.setCurrentRow(_nav_row(dialog, "配置模板"))
+        qapp.processEvents()
+        assert dialog.template_list.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+        called = []
+        monkeypatch.setattr(
+            template_dialog_module,
+            "RoundedMenu",
+            lambda *a, **k: called.append(True),
+        )
+        # 点击列表空白处（底部）不弹菜单
+        empty = QPoint(4, dialog.template_list.viewport().height() - 2)
+        assert dialog.template_list.itemAt(empty) is None
+        dialog._on_template_context_menu(empty)
+        assert called == []
+
+
+class TestTemplateRenameDialog:
+    def test_inline_validation_accepts_valid_rename(self, qapp, tpl_dir, monkeypatch):
+        template_store.save_template("甲", dict(DEFAULT_CONFIG))
+        template_store.save_template("乙", dict(DEFAULT_CONFIG))
+        monkeypatch.setattr(
+            QMessageBox, "warning", staticmethod(lambda *a, **k: (_ for _ in ()).throw(AssertionError("不应弹框")))
+        )
+        dialog = TemplateRenameDialog(None, "甲")
+        dialog.show()
+        assert dialog.windowTitle() == "重命名模板"
+        assert dialog.name_edit.text() == "甲"
+        assert dialog.error_label.isHidden()
+
+        # 空名 / 非法字符 / 重名：就地提示错误，不关闭对话框
+        dialog.name_edit.setText("   ")
+        dialog.ok_btn.click()
+        assert not dialog.error_label.isHidden() and "不能为空" in dialog.error_label.text()
+        assert dialog.result() == 0
+
+        dialog.name_edit.setText("a/b")
+        dialog.ok_btn.click()
+        assert "不能包含" in dialog.error_label.text()
+
+        dialog.name_edit.setText("乙")
+        dialog.ok_btn.click()
+        assert "已存在名为“乙”的模板" in dialog.error_label.text()
+        assert dialog.new_name is None
+
+        # 重新输入时错误提示自动消失；合法名称通过
+        dialog.name_edit.setText("甲改")
+        assert dialog.error_label.isHidden()
+        dialog.ok_btn.click()
+        assert dialog.result() == QDialog.DialogCode.Accepted
+        assert dialog.new_name == "甲改"
+
+    def test_same_name_or_cancel_rejects(self, qapp, tpl_dir):
+        template_store.save_template("甲", dict(DEFAULT_CONFIG))
+        dialog = TemplateRenameDialog(None, "甲")
+        dialog.show()
+        dialog.name_edit.setText("甲")
+        dialog.ok_btn.click()
+        assert dialog.result() == QDialog.DialogCode.Rejected
+        assert dialog.new_name is None
+
+        dialog2 = TemplateRenameDialog(None, "甲")
+        dialog2.show()
+        dialog2.cancel_btn.click()
+        assert dialog2.result() == QDialog.DialogCode.Rejected
+        assert dialog2.new_name is None
 
 
 class TestSettingsLayout:

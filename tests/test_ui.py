@@ -620,16 +620,52 @@ class TestSvgLogo:
         assert pixmap.devicePixelRatio() == pytest.approx(2.0)
         assert pixmap.toImage().pixelColor(30, 30).alpha() > 0
 
-    def test_top_bar_uses_svg_logo(self, window):
+    def test_top_bar_hides_logo_title_and_version(self, window):
         from PySide6.QtWidgets import QLabel
 
-        logo = window.findChild(QLabel, "AppLogo")
-        assert logo is not None
-        expected = 20 if window._use_native_titlebar else 28
-        assert logo.size().width() == expected and logo.size().height() == expected
-        pix = logo.pixmap()
-        assert pix is not None and not pix.isNull()
-        assert pix.width() >= expected and pix.height() >= expected
+        # 顶栏不再显示应用 Logo、产品名称与版本号
+        assert window.findChild(QLabel, "AppLogo") is None
+        assert window.findChild(QLabel, "AppTitle") is None
+        assert window.findChild(QLabel, "VersionChip") is None
+        assert not hasattr(window, "app_logo_label")
+        assert window.top_bar.findChildren(QLabel) == []
+
+    def test_app_logo_follows_theme_primary(self, window, qapp):
+        from PySide6.QtGui import QColor, QImage
+
+        from wfp.ui.theme import (
+            ASSETS_DIR,
+            app_logo_color_map,
+            render_app_logo,
+            tokens_for,
+        )
+        from wfp.ui.theme_presets import THEME_SPECS
+
+        svg = (ASSETS_DIR / "app_logo.svg").read_text(encoding="utf-8")
+        assert "#111111" in svg and "#222222" in svg and "#333333" in svg
+        assert "app_icon.svg" not in svg
+
+        def _solid_names(pixmap):
+            image = pixmap.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+            return {
+                QColor(image.pixel(x, y)).name().lower()
+                for x in range(image.width())
+                for y in range(image.height())
+                if QColor.fromRgba(image.pixel(x, y)).alpha() >= 250
+            }
+
+        primaries = []
+        for spec in THEME_SPECS:
+            tid = spec["id"]
+            pixmap = render_app_logo(44, 2.0, tid)
+            assert not pixmap.isNull()
+            primary = QColor(tokens_for(tid)["primary"]).name().lower()
+            primaries.append(primary)
+            assert primary in _solid_names(pixmap), tid
+            assert app_logo_color_map(tid)["#111111"].lower() == primary
+            # 白色文档与白圈始终保持白色
+            assert "#ffffff" in _solid_names(pixmap)
+        assert len(set(primaries)) == len(THEME_SPECS)
 
     def test_settings_button_uses_tinted_svg_gear(self, window):
         from wfp.ui.theme import asset_path, render_svg_pixmap
@@ -676,19 +712,23 @@ class TestTemplateBar:
 
         panel.entries["margin_top"].setText("2.45")
         panel.checks["enable_table_formatting"].setChecked(True)
-        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("测试模板A", True)))
+        monkeypatch.setattr(
+            QInputDialog,
+            "getText",
+            staticmethod(lambda *a, **k: (_ for _ in ()).throw(AssertionError("新建模板不应弹名称输入框"))),
+        )
         infos = []
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
         panel.save_template_btn.click()
 
-        tpl_file = ui_home / "template" / "测试模板A.json"
+        tpl_file = ui_home / "template" / "我的模板.json"
         assert tpl_file.is_file()
         saved = __import__("json").loads(tpl_file.read_text(encoding="utf-8"))
         assert saved["margin_top"] == pytest.approx(2.45)
         assert saved["enable_table_formatting"] is True
-        assert panel.template_combo.currentData() == "测试模板A"
+        assert panel.template_combo.currentData() == "我的模板"
         assert panel.save_template_btn.text() == "保存模板"
-        assert infos and "测试模板A" in infos[0][2]
+        assert infos == []
         assert "已保存配置模板" in app_log.text()
         assert "已保存配置模板" not in window.log_view.toPlainText()
 
@@ -724,6 +764,78 @@ class TestTemplateBar:
         panel.template_combo.setCurrentIndex(0)
         assert panel.save_template_btn.text() == "新建模板"
 
+    def test_new_template_then_rename_via_row_context_menu(self, window, ui_home, monkeypatch):
+        from PySide6.QtCore import QPoint, Qt
+
+        from wfp.ui import params_panel as params_panel_module
+
+        panel = window.panel
+        # 模板栏不再有独立的重命名按钮，改为模板项右键重命名
+        assert not hasattr(panel, "rename_template_btn")
+        view = panel.template_combo.view()
+        assert view.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+
+        panel.entries["margin_top"].setText("2.2")
+        panel.save_template_btn.click()
+        assert panel.template_combo.currentData() == "我的模板"
+
+        target_row = panel.template_combo.findData("我的模板")
+
+        class _FakeIndex:
+            def isValid(self):
+                return True
+
+            def row(self):
+                return target_row
+
+        monkeypatch.setattr(view, "indexAt", lambda pos: _FakeIndex())
+
+        captured = {}
+
+        class _FakeMenu:
+            def __init__(self, parent):
+                captured["menu_parent"] = parent
+                self.token = object()
+
+            def addAction(self, text):
+                captured["action_text"] = text
+                self.token = text
+                return self.token
+
+            def exec(self, global_pos):
+                captured["shown"] = True
+                return self.token
+
+        class _FakeRenameDialog:
+            def __init__(self, parent, old_name):
+                self.old_name = old_name
+                self.new_name = "会议纪要排版"
+
+            def exec(self):
+                return QDialog.DialogCode.Accepted
+
+        monkeypatch.setattr(params_panel_module, "RoundedMenu", _FakeMenu)
+        monkeypatch.setattr(params_panel_module, "TemplateRenameDialog", _FakeRenameDialog)
+        monkeypatch.setattr(
+            QMessageBox,
+            "information",
+            staticmethod(lambda *a, **k: (_ for _ in ()).throw(AssertionError("重命名不应弹框"))),
+        )
+
+        # 占位项没有右键菜单
+        monkeypatch.setattr(view, "indexAt", lambda pos: type("_Invalid", (), {"isValid": lambda self: False})())
+        panel._on_template_context_menu(QPoint(1, 1))
+        assert "shown" not in captured
+
+        monkeypatch.setattr(view, "indexAt", lambda pos: _FakeIndex())
+        panel._on_template_context_menu(QPoint(1, 1))
+        assert captured.get("shown") is True
+        assert captured.get("action_text") == "重命名…"
+        assert template_store.load_template("我的模板") is None
+        assert template_store.load_template("会议纪要排版")["margin_top"] == pytest.approx(2.2)
+        assert panel.template_combo.currentData() == "会议纪要排版"
+        assert "已将模板“我的模板”重命名为“会议纪要排版”" in app_log.text()
+
     def test_selecting_template_applies_and_autosaves(self, window, ui_home):
         panel = window.panel
         template_store.save_template(
@@ -750,35 +862,37 @@ class TestTemplateBar:
         )
         assert current["enable_table_formatting"] is True
 
-    def test_save_template_overwrite_and_invalid_name(self, window, tmp_path, monkeypatch):
+    def test_new_template_auto_names_without_dialog(self, window, tmp_path, monkeypatch):
         panel = window.panel
         template_store.save_template("已有模板", {**DEFAULT_CONFIG, "margin_top": 1.0})
         panel.refresh_templates()
         panel.entries["margin_top"].setText("2.0")
-        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
-
-        # invalid name rejected
-        warnings = []
-        monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
-        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("a/b", True)))
-        panel.save_template_btn.click()
-        assert warnings and "不能包含" in warnings[0][2]
-
-        # overwrite declined -> unchanged
-        monkeypatch.setattr(QInputDialog, "getText", staticmethod(lambda *a, **k: ("已有模板", True)))
         monkeypatch.setattr(
-            QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.No)
+            QInputDialog,
+            "getText",
+            staticmethod(lambda *a, **k: (_ for _ in ()).throw(AssertionError("新建模板不应弹名称输入框"))),
         )
+        infos, questions = [], []
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
+        monkeypatch.setattr(
+            QMessageBox, "question", staticmethod(lambda *a, **k: (questions.append(a), QMessageBox.StandardButton.No)[1])
+        )
+
+        # 已有模板存在时，新建仍自动取唯一名称，且不打断操作
         panel.save_template_btn.click()
+        assert template_store.load_template("我的模板")["margin_top"] == pytest.approx(2.0)
+        assert panel.template_combo.currentData() == "我的模板"
         assert template_store.load_template("已有模板")["margin_top"] == pytest.approx(1.0)
+        assert infos == [] and questions == []
 
-        # overwrite accepted -> updated
-        monkeypatch.setattr(
-            QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
-        )
+        # 切回占位项再次新建：名称自动递增为“我的模板 2”
+        panel.template_combo.setCurrentIndex(0)
+        assert panel.save_template_btn.text() == "新建模板"
+        panel.entries["margin_top"].setText("3.5")
         panel.save_template_btn.click()
-        assert template_store.load_template("已有模板")["margin_top"] == pytest.approx(2.0)
-        assert panel.template_combo.currentData() == "已有模板"
+        assert template_store.load_template("我的模板 2")["margin_top"] == pytest.approx(3.5)
+        assert panel.template_combo.currentData() == "我的模板 2"
+        assert template_store.load_template("我的模板")["margin_top"] == pytest.approx(2.0)
 
     def test_apply_named_template_and_refresh_after_delete(self, window, monkeypatch):
         panel = window.panel

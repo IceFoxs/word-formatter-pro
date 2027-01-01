@@ -44,11 +44,13 @@ from ..version import (
 )
 from .app_log import app_log
 from .params_panel import ParamsPanel
+from .rename_dialog import TemplateRenameDialog
 from .theme import (
     apply_window_theme,
     current_theme_id,
     normalize_theme_id,
     normalize_theme_mode,
+    render_app_logo,
     render_svg_pixmap,
     theme_display_name,
     theme_mode,
@@ -56,7 +58,7 @@ from .theme import (
 )
 from .theme_gallery import ThemeGallery
 from .update_manager import UpdateManager
-from .widgets import ElidedLabel, ToggleSwitch, WheelSafeComboBox
+from .widgets import ElidedLabel, RoundedMenu, ToggleSwitch, WheelSafeComboBox
 
 
 class _SettingsNavList(QListWidget):
@@ -151,7 +153,7 @@ class SettingsDialog(QDialog):
         "storage": "nav_storage.svg",
         "updates": "nav_updates.svg",
         "logs": "nav_log.svg",
-        "about": "app_icon.svg",
+        "about": "app_logo.svg",
     }
     NAV_ITEMS = (
         ("general", "常规", ("输出", "目录", "保存", "布局", "帮助", "说明", "重置")),
@@ -289,10 +291,11 @@ class SettingsDialog(QDialog):
         icon_color = tokens.get("text_body", "#334155")
         dpr = float(self.devicePixelRatioF() or 1.0)
         for name in {self.NAV_ICONS[key] for key, _, _ in self.NAV_ITEMS} | {"search.svg"}:
-            keep_color = name == "app_icon.svg"
-            pixmap = render_svg_pixmap(
-                name, 18, 18, dpr, None if keep_color else icon_color
-            )
+            if name == "app_logo.svg":
+                # 品牌 Logo 保持主题主色着色，不做单色蒙版染色
+                pixmap = render_app_logo(18, dpr, self._resolve_theme_id())
+            else:
+                pixmap = render_svg_pixmap(name, 18, 18, dpr, icon_color)
             icon = QIcon(pixmap)
             if name == "search.svg":
                 self.search_icon_action.setIcon(icon)
@@ -302,6 +305,9 @@ class SettingsDialog(QDialog):
                 if self.NAV_ICONS.get(item.data(Qt.ItemDataRole.UserRole)) == name:
                     item.setIcon(icon)
         self.nav_list.set_divider_color(tokens.get("border", "#E3E9F2"))
+        about_logo = getattr(self, "about_logo", None)
+        if about_logo is not None:
+            about_logo.setPixmap(render_app_logo(56, dpr, self._resolve_theme_id()))
 
     def _build_content(self) -> QVBoxLayout:
         wrapper = QVBoxLayout()
@@ -750,6 +756,8 @@ class SettingsDialog(QDialog):
         self.template_list.setMinimumWidth(180)
         self.template_list.setMaximumWidth(210)
         self.template_list.currentRowChanged.connect(self._on_selection_changed)
+        self.template_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.template_list.customContextMenuRequested.connect(self._on_template_context_menu)
         left_box.addWidget(self.template_list, 1)
         body.addLayout(left_box)
 
@@ -774,9 +782,8 @@ class SettingsDialog(QDialog):
         actions = QHBoxLayout()
         actions.setSpacing(8)
         self.save_as_btn = self._make_button("另存为新模板…", self._on_save_as_new)
-        self.rename_btn = self._make_button("重命名", self._on_rename)
         self.delete_btn = self._make_button("删除", self._on_delete)
-        for btn in (self.save_as_btn, self.rename_btn, self.delete_btn):
+        for btn in (self.save_as_btn, self.delete_btn):
             actions.addWidget(btn)
         actions.addStretch(1)
         self.apply_btn = QPushButton("应用此模板", page)
@@ -1305,7 +1312,8 @@ class SettingsDialog(QDialog):
         logo.setObjectName("AboutLogo")
         logo.setFixedSize(56, 56)
         dpr = float(self.devicePixelRatioF() or 1.0)
-        logo.setPixmap(render_svg_pixmap("app_icon.svg", 56, 56, dpr))
+        logo.setPixmap(render_app_logo(56, dpr, self._resolve_theme_id()))
+        self.about_logo = logo
         header_layout.addWidget(logo, 0, Qt.AlignmentFlag.AlignVCenter)
 
         text_box = QVBoxLayout()
@@ -1497,7 +1505,6 @@ class SettingsDialog(QDialog):
         has_entry = entry is not None
         self.save_btn.setEnabled(has_entry)
         self.apply_btn.setEnabled(has_entry)
-        self.rename_btn.setEnabled(has_entry)
         self.delete_btn.setEnabled(has_entry)
         if entry:
             self.editor_title.setText(f"编辑模板：{entry['name']}")
@@ -1732,23 +1739,27 @@ class SettingsDialog(QDialog):
         self._reload(select_name=name)
         QMessageBox.information(self, "保存成功", f"已保存配置模板：“{name}”")
 
+    def _on_template_context_menu(self, pos) -> None:
+        item = self.template_list.itemAt(pos)
+        if item is None or not item.data(Qt.ItemDataRole.UserRole):
+            return
+        self.template_list.setCurrentItem(item)
+        menu = RoundedMenu(self.template_list)
+        act_rename = menu.addAction("重命名…")
+        chosen = menu.exec(self.template_list.viewport().mapToGlobal(pos))
+        if chosen is act_rename:
+            self._on_rename()
+
     def _on_rename(self) -> None:
         entry = self._selected_entry()
         if not entry:
             return
         old_name = entry["name"]
-        text, ok = QInputDialog.getText(self, "重命名模板", "新的模板名称：", text=old_name)
-        if not ok:
+        dialog = TemplateRenameDialog(self, old_name)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        new_name = text.strip()
+        new_name = dialog.new_name
         if not new_name or new_name == old_name:
-            return
-        ok_name, message = template_store.validate_template_name(new_name)
-        if not ok_name:
-            QMessageBox.warning(self, "名称无效", message)
-            return
-        if template_store.template_exists(new_name):
-            QMessageBox.warning(self, "名称冲突", f"已存在名为“{new_name}”的模板，请换一个名称。")
             return
         try:
             template_store.rename_template(old_name, new_name)

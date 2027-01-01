@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from typing import Dict, Optional
 
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt
+from PySide6.QtCore import QByteArray, QEvent, QObject, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPalette, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QDialog, QWidget
@@ -47,19 +47,6 @@ QFrame#TopBar {
     border-bottom: 1px solid @border;
     border-top-left-radius: 9px;
     border-top-right-radius: 9px;
-}
-QLabel#AppTitle {
-    font-size: 17px;
-    font-weight: 700;
-    color: @text_strong;
-}
-QLabel#VersionChip {
-    background: @primary_soft_bg;
-    color: @primary;
-    border-radius: 10px;
-    padding: 0px 9px;
-    font-size: 11px;
-    font-weight: 600;
 }
 QPushButton#LinkButton {
     background: transparent;
@@ -1005,6 +992,22 @@ QSplitter::handle {
 QDialog, QMessageBox, QFileDialog {
     background: @surface;
 }
+/* ---------------- template rename dialog ---------------- */
+QDialog#TemplateRenameDialog {
+    background: @surface;
+}
+QLabel#RenamePrompt {
+    font-size: 13px;
+    font-weight: 600;
+    color: @text_label;
+}
+QLabel#RenameError {
+    font-size: 12px;
+    color: @danger;
+}
+QLineEdit#RenameInput {
+    font-size: 13px;
+}
 QMessageBox QLabel {
     color: @text;
     font-size: 13px;
@@ -1543,19 +1546,13 @@ def asset_path(name: str) -> str:
     return (ASSETS_DIR / name).as_posix()
 
 
-def render_svg_pixmap(
-    name: str,
+def _render_svg_pixmap(
+    renderer: QSvgRenderer,
     width: int,
     height: int,
     dpr: float = 1.0,
     color: Optional[str] = None,
 ) -> QPixmap:
-    """Render a bundled SVG asset to a crisp pixmap at the given device pixel ratio.
-
-    When ``color`` is provided the rendered alpha mask is tinted with that color,
-    so a single monochrome SVG can follow light/dark theme token colors.
-    """
-    renderer = QSvgRenderer(asset_path(name))
     ratio = max(1.0, float(dpr or 1.0))
     pixmap = QPixmap(max(1, int(round(width * ratio))), max(1, int(round(height * ratio))))
     pixmap.fill(Qt.GlobalColor.transparent)
@@ -1569,3 +1566,51 @@ def render_svg_pixmap(
     painter.end()
     pixmap.setDevicePixelRatio(ratio)
     return pixmap
+
+
+def render_svg_pixmap(
+    name: str,
+    width: int,
+    height: int,
+    dpr: float = 1.0,
+    color: Optional[str] = None,
+) -> QPixmap:
+    """Render a bundled SVG asset to a crisp pixmap at the given device pixel ratio.
+
+    When ``color`` is provided the rendered alpha mask is tinted with that color,
+    so a single monochrome SVG can follow light/dark theme token colors.
+    """
+    return _render_svg_pixmap(QSvgRenderer(asset_path(name)), width, height, dpr, color)
+
+
+def render_svg_pixmap_colored(
+    name: str,
+    width: int,
+    height: int,
+    dpr: float = 1.0,
+    color_map: Optional[Dict[str, str]] = None,
+) -> QPixmap:
+    """Render an SVG after substituting placeholder colors (theme-tinted multi-color assets)."""
+    svg_text = (ASSETS_DIR / name).read_text(encoding="utf-8")
+    for placeholder, actual in (color_map or {}).items():
+        svg_text = svg_text.replace(placeholder, actual)
+    renderer = QSvgRenderer(QByteArray(svg_text.encode("utf-8")))
+    return _render_svg_pixmap(renderer, width, height, dpr)
+
+
+def app_logo_color_map(theme: Optional[str] = None) -> Dict[str, str]:
+    """Placeholder color substitutions for ``app_logo.svg`` under the active theme."""
+    tokens = tokens_for(normalize_theme_id(theme or current_theme_id()))
+    primary = tokens.get("primary", "#2563EB")
+    return {
+        "#111111": primary,
+        "#222222": tokens.get("primary_hover", primary),
+        "#333333": tokens.get("primary_soft_border", primary),
+    }
+
+
+def render_app_logo(size: int, dpr: float = 1.0, theme: Optional[str] = None) -> QPixmap:
+    """Render the UI application logo tinted with the active theme's accent colors."""
+    return render_svg_pixmap_colored(
+        "app_logo.svg", size, size, dpr, color_map=app_logo_color_map(theme)
+    )
