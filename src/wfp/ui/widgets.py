@@ -32,6 +32,8 @@ from PySide6.QtWidgets import (
 )
 
 
+from ..i18n import tr
+
 _COMBO_ARROW_CACHE: dict = {}
 
 
@@ -229,7 +231,7 @@ class SectionHeader(QWidget):
         row.addWidget(label)
         if help_text:
             badge = HelpBadge(help_text, self)
-            badge.clicked.connect(lambda: on_help_click(f"{title} - 识别规则", help_text))
+            badge.clicked.connect(lambda: on_help_click(tr("{} - 识别规则").format(title), help_text))
             row.addWidget(badge)
         row.addStretch(1)
         layout.addLayout(row)
@@ -295,7 +297,7 @@ class CollapsibleSection(QWidget):
         row.addWidget(label)
         if help_text:
             badge = HelpBadge(help_text, self.header)
-            badge.clicked.connect(lambda: on_help_click(f"{title} - 识别规则", help_text))
+            badge.clicked.connect(lambda: on_help_click(tr("{} - 识别规则").format(title), help_text))
             row.addWidget(badge)
         row.addStretch(1)
         header_layout.addLayout(row)
@@ -328,8 +330,8 @@ class CollapsibleSection(QWidget):
         self._expanded = bool(expanded)
         self.content.setVisible(self._expanded)
         self.caret.setText("▾" if self._expanded else "▸")
-        self.header.setToolTip("点击折叠此分区" if self._expanded else "点击展开此分区")
-        self.header.setAccessibleName(f"{self._title} - {'已展开' if self._expanded else '已折叠'}")
+        self.header.setToolTip(tr("点击折叠此分区") if self._expanded else tr("点击展开此分区"))
+        self.header.setAccessibleName(tr("{} - {}").format(self._title, tr("已展开") if self._expanded else tr("已折叠")))
 
 
 class ToggleSwitch(QAbstractButton):
@@ -410,7 +412,7 @@ class WinWindowButton(QAbstractButton):
         self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        tip = self.TOOLTIPS.get(kind, kind)
+        tip = tr(self.TOOLTIPS.get(kind, kind))
         self.setToolTip(tip)
         self.setAccessibleName(tip)
 
@@ -418,7 +420,7 @@ class WinWindowButton(QAbstractButton):
         if self.kind != "maximize":
             return
         self._maximized = bool(maximized)
-        tip = "还原" if self._maximized else "最大化"
+        tip = tr("还原") if self._maximized else tr("最大化")
         self.setToolTip(tip)
         self.setAccessibleName(tip)
         self.update()
@@ -552,15 +554,15 @@ def _shorten_path(path: str) -> str:
 def file_detail_text(status: str, path: str, output: str, message: str) -> str:
     """Short text for the 「输出 / 说明」 column (full paths live in tooltip & detail dialog)."""
     if status == "success" and output:
-        return f"输出 · {os.path.basename(output)}"
+        return tr("输出 · {}").format(os.path.basename(output))
     if status == "failed":
-        return message or "查看详情"
+        return message or tr("查看详情")
     if status == "skipped":
-        return message or "旧格式文件"
+        return message or tr("旧格式文件")
     if status == "running":
-        return "正在处理…"
+        return tr("正在处理…")
     folder = os.path.dirname(path) if path else ""
-    return f"原文件 · {_shorten_path(folder)}" if folder else ""
+    return tr("原文件 · {}").format(_shorten_path(folder)) if folder else ""
 
 
 class FileNameDelegate(QStyledItemDelegate):
@@ -618,7 +620,7 @@ class FileStatusDelegate(QStyledItemDelegate):
 
         tokens = tokens_for(current_theme_id())
         status = str(index.data(FILE_STATUS_ROLE) or "pending")
-        text = FILE_STATUS_TEXT.get(status, status)
+        text = tr(FILE_STATUS_TEXT.get(status, status))
         accent = QColor(_status_accent(status, tokens))
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -688,7 +690,7 @@ class FileTableWidget(QTableWidget):
     def __init__(self, placeholder: str = "", parent: Optional[QWidget] = None):
         super().__init__(0, len(FILE_TABLE_COLUMNS), parent)
         self._placeholder = placeholder
-        self.setHorizontalHeaderLabels(list(FILE_TABLE_COLUMNS))
+        self.setHorizontalHeaderLabels([tr(column) for column in FILE_TABLE_COLUMNS])
         self.verticalHeader().setVisible(False)
         self.verticalHeader().setDefaultSectionSize(52)
         header = self.horizontalHeader()
@@ -825,7 +827,7 @@ class LanguageSegmented(QWidget):
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setMinimumHeight(28)
             btn.setMinimumWidth(84)
-            btn.setToolTip(f"界面语言：{label}")
+            btn.setToolTip(tr("界面语言：{}").format(label))
             btn.setAccessibleName(label)
             btn.clicked.connect(lambda _checked=False, c=code: self._on_button_clicked(c))
             self._group.addButton(btn)

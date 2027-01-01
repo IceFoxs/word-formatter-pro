@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import Qt
+from ..i18n import tr
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
@@ -24,7 +25,7 @@ class TemplateRenameDialog(QDialog):
     def __init__(self, parent: Optional[QWidget], old_name: str):
         super().__init__(parent)
         self.setObjectName("TemplateRenameDialog")
-        self.setWindowTitle("重命名模板")
+        self.setWindowTitle(tr("重命名模板"))
         self.setModal(True)
         self.setMinimumWidth(360)
 
@@ -35,7 +36,7 @@ class TemplateRenameDialog(QDialog):
         layout.setContentsMargins(18, 16, 18, 14)
         layout.setSpacing(8)
 
-        prompt = QLabel("模板名称", self)
+        prompt = QLabel(tr("模板名称"), self)
         prompt.setObjectName("RenamePrompt")
         layout.addWidget(prompt)
 
@@ -43,7 +44,7 @@ class TemplateRenameDialog(QDialog):
         self.name_edit.setObjectName("RenameInput")
         self.name_edit.setMinimumHeight(34)
         self.name_edit.setText(old_name)
-        self.name_edit.setPlaceholderText("输入新的模板名称")
+        self.name_edit.setPlaceholderText(tr("输入新的模板名称"))
         self.name_edit.selectAll()
         self.name_edit.returnPressed.connect(self._try_accept)
         self.name_edit.textChanged.connect(self._clear_error)
@@ -60,14 +61,14 @@ class TemplateRenameDialog(QDialog):
         buttons.setSpacing(8)
         buttons.addStretch(1)
 
-        self.cancel_btn = QPushButton("取消", self)
+        self.cancel_btn = QPushButton(tr("取消"), self)
         self.cancel_btn.setObjectName("GhostButton")
         self.cancel_btn.setMinimumHeight(30)
         self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cancel_btn.clicked.connect(self.reject)
         buttons.addWidget(self.cancel_btn)
 
-        self.ok_btn = QPushButton("确定", self)
+        self.ok_btn = QPushButton(tr("确定"), self)
         self.ok_btn.setObjectName("DetailPrimary")
         self.ok_btn.setMinimumHeight(30)
         self.ok_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -99,10 +100,10 @@ class TemplateRenameDialog(QDialog):
             return
         ok, message = template_store.validate_template_name(text)
         if not ok:
-            self._show_error(message)
+            self._show_error(tr(message))
             return
         if template_store.template_exists(text):
-            self._show_error(f"已存在名为“{text}”的模板，请换一个名称。")
+            self._show_error(tr("已存在名为“{}”的模板，请换一个名称。").format(text))
             return
         self._new_name = text
         self.accept()

@@ -16,6 +16,8 @@ verify HTTPS without relying on system OpenSSL paths.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import html as html_lib
 import json
 import os
@@ -517,40 +519,39 @@ def check_for_update(
             return UpdateCheckResult(
                 status="up_to_date",
                 current_version=current,
-                message="尚未发现已发布的版本。",
+                message=tr("尚未发现已发布的版本。"),
             )
         return UpdateCheckResult(
             status="error",
             current_version=current,
-            message=(
-                f"更新服务器返回错误（HTTP {exc.code}），"
-                "且未能从 GitHub Release 页面获取更新，请检查网络后重试。"
-            ),
+            message=tr(
+                "更新服务器返回错误（HTTP {}），且未能从 GitHub Release 页面获取更新，请检查网络后重试。"
+            ).format(exc.code),
         )
     except error.URLError:
         return UpdateCheckResult(
             status="error",
             current_version=current,
-            message="无法连接更新服务器，请检查网络后重试。",
+            message=tr("无法连接更新服务器，请检查网络后重试。"),
         )
     except (TimeoutError, OSError, ssl.SSLError):
         return UpdateCheckResult(
             status="error",
             current_version=current,
-            message="无法连接更新服务器，请检查网络后重试。",
+            message=tr("无法连接更新服务器，请检查网络后重试。"),
         )
     except (ValueError, json.JSONDecodeError):
         return UpdateCheckResult(
             status="error",
             current_version=current,
-            message="更新服务器返回的数据无法解析。",
+            message=tr("更新服务器返回的数据无法解析。"),
         )
 
     if data.get("draft"):
         return UpdateCheckResult(
             status="up_to_date",
             current_version=current,
-            message="尚未发现已发布的版本。",
+            message=tr("尚未发现已发布的版本。"),
         )
 
     tag = str(data.get("tag_name") or "").strip()
@@ -559,7 +560,7 @@ def check_for_update(
         return UpdateCheckResult(
             status="error",
             current_version=current,
-            message="未获取到有效的版本号信息。",
+            message=tr("未获取到有效的版本号信息。"),
         )
 
     release_url = str(data.get("html_url") or RELEASES_PAGE_URL)
@@ -578,7 +579,7 @@ def check_for_update(
             release_name=release_name,
             release_notes=release_notes,
             published_at=published_at,
-            message=f"发现新版本 v{latest}（当前 v{current}）。",
+            message=tr("发现新版本 v{}（当前 v{}）。").format(latest, current),
             assets=assets,
             asset=asset,
         )
@@ -590,7 +591,7 @@ def check_for_update(
         release_name=release_name,
         release_notes=release_notes,
         published_at=published_at,
-        message=f"当前已是最新版本（v{current}）。",
+        message=tr("当前已是最新版本（v{}）。").format(current),
         assets=assets,
         asset=asset,
     )
@@ -605,7 +606,7 @@ def download_update(
     """Download ``asset`` to a temp folder and return the local file path."""
     filename = Path(asset.name.replace("\\", "/")).name
     if not filename:
-        raise UpdateDownloadError("安装包文件名无效。")
+        raise UpdateDownloadError(tr("安装包文件名无效。"))
     target_dir = Path(destination_dir or tempfile.mkdtemp(prefix="wfp-update-"))
     target_dir.mkdir(parents=True, exist_ok=True)
     destination = target_dir / filename
@@ -635,15 +636,15 @@ def download_update(
                         progress(received, total)
     except error.HTTPError as exc:
         partial.unlink(missing_ok=True)
-        raise UpdateDownloadError(f"下载失败（HTTP {exc.code}）。") from exc
+        raise UpdateDownloadError(tr("下载失败（HTTP {}）。").format(exc.code)) from exc
     except (error.URLError, TimeoutError, OSError, ssl.SSLError) as exc:
         partial.unlink(missing_ok=True)
-        raise UpdateDownloadError("下载失败，请检查网络后重试。") from exc
+        raise UpdateDownloadError(tr("下载失败，请检查网络后重试。")) from exc
     if progress is not None and received:
         progress(received, total or received)
     if asset.size and partial.stat().st_size != asset.size:
         partial.unlink(missing_ok=True)
-        raise UpdateDownloadError("下载文件不完整，请重试。")
+        raise UpdateDownloadError(tr("下载文件不完整，请重试。"))
     partial.replace(destination)
     return destination
 
@@ -682,8 +683,8 @@ def _install_windows(installer: Path) -> UpdateInstallResult:
             stderr=subprocess.DEVNULL,
         )
     except OSError as exc:
-        return UpdateInstallResult(False, f"无法启动安装程序：{exc}")
-    return UpdateInstallResult(True, "安装程序已启动，软件将自动完成更新并重新启动。")
+        return UpdateInstallResult(False, tr("无法启动安装程序：{}").format(exc))
+    return UpdateInstallResult(True, tr("安装程序已启动，软件将自动完成更新并重新启动。"))
 
 
 def _install_macos(
@@ -714,7 +715,7 @@ def _install_macos(
         attached = True
         bundles = sorted(p for p in mount_dir.iterdir() if p.suffix.lower() == ".app")
         if not bundles:
-            return UpdateInstallResult(False, "安装包中没有找到应用程序。")
+            return UpdateInstallResult(False, tr("安装包中没有找到应用程序。"))
         source_app = bundles[0]
         target.parent.mkdir(parents=True, exist_ok=True)
         for stale in (staged, backup):
@@ -744,15 +745,19 @@ def _install_macos(
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-        return UpdateInstallResult(True, "更新已完成，软件正在重新启动…")
+        return UpdateInstallResult(True, tr("更新已完成，软件正在重新启动…"))
     except subprocess.CalledProcessError as exc:
         detail = (exc.stderr or "").strip() if isinstance(exc.stderr, str) else ""
-        hint = "自动安装失败"
         if detail:
-            hint += f"：{detail.splitlines()[-1][:160]}"
-        return UpdateInstallResult(False, f"{hint}。可点击“前往下载”手动安装。")
+            return UpdateInstallResult(
+                False,
+                tr("自动安装失败：{}。可点击“前往下载”手动安装。").format(
+                    detail.splitlines()[-1][:160]
+                ),
+            )
+        return UpdateInstallResult(False, tr("自动安装失败。可点击“前往下载”手动安装。"))
     except OSError as exc:
-        return UpdateInstallResult(False, f"自动安装失败：{exc}。可点击“前往下载”手动安装。")
+        return UpdateInstallResult(False, tr("自动安装失败：{}。可点击“前往下载”手动安装。").format(exc))
     finally:
         if attached:
             subprocess.run(["hdiutil", "detach", str(mount_dir), "-quiet"], capture_output=True)
@@ -776,13 +781,13 @@ def install_update(
     """Install a downloaded update file for the current platform."""
     path = Path(installer_path)
     if not path.is_file():
-        return UpdateInstallResult(False, "未找到已下载的安装包。")
+        return UpdateInstallResult(False, tr("未找到已下载的安装包。"))
     system = (platform_name or sys.platform or "").lower()
     if system.startswith("win"):
         return _install_windows(path)
     if system == "darwin":
         return _install_macos(path, app_path=app_path, relaunch=relaunch)
-    return UpdateInstallResult(False, "当前系统暂不支持自动安装，请前往发布页面手动下载。")
+    return UpdateInstallResult(False, tr("当前系统暂不支持自动安装，请前往发布页面手动下载。"))
 
 
 __all__ = [

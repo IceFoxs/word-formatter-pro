@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..i18n import tr
 from .theme import normalize_theme_id, render_svg_pixmap, tokens_for
 from .widgets import make_hline
 
@@ -49,8 +50,8 @@ class NavItemButton(QPushButton):
     ):
         super().__init__(parent)
         self.key = key
-        self.title = title
-        self._tooltip = tooltip or title
+        self.title = tr(title)
+        self._tooltip = tr(tooltip or title)
         self.icon_name = icon_name
         self._collapsed = False
         self._selectable = bool(checkable)
@@ -234,7 +235,7 @@ class NavSidebar(QFrame):
             self.collapsedChanged.emit(collapsed)
 
     def _sync_toggle_tooltip(self) -> None:
-        text = "展开侧边栏" if self._collapsed else "收起侧边栏"
+        text = tr("展开侧边栏") if self._collapsed else tr("收起侧边栏")
         self.toggle_btn.setToolTip(text)
         self.toggle_btn.setAccessibleName(text)
         self.toggle_btn.setAccessibleDescription(text)

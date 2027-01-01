@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..i18n import tr
 from ..config import (
     BLANK_LINE_MODE_OPTIONS,
     DEFAULT_CONFIG,
@@ -103,10 +104,10 @@ class ParamsPanel(QWidget):
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(8)
-        title = QLabel("配置模板", bar)
+        title = QLabel(tr("配置模板"), bar)
         title.setObjectName("TemplateTitle")
         top.addWidget(title)
-        hint = QLabel("选择模板一键套用，或把当前参数保存为模板", bar)
+        hint = QLabel(tr("选择模板一键套用，或把当前参数保存为模板"), bar)
         hint.setObjectName("TemplateHint")
         top.addWidget(hint)
         top.addStretch(1)
@@ -120,19 +121,19 @@ class ParamsPanel(QWidget):
         self.template_combo.setMinimumHeight(34)
         self.template_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.template_combo.setMaxVisibleItems(16)
-        self.template_combo.setToolTip("选择模板后立即套用到下方全部参数")
+        self.template_combo.setToolTip(tr("选择模板后立即套用到下方全部参数"))
         self.template_combo.currentIndexChanged.connect(self._on_template_selected)
         combo_view = self.template_combo.view()
         combo_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         combo_view.customContextMenuRequested.connect(self._on_template_context_menu)
         row.addWidget(self.template_combo, 1)
 
-        self.save_template_btn = QPushButton("新建模板", bar)
+        self.save_template_btn = QPushButton(tr("新建模板"), bar)
         self.save_template_btn.setObjectName("TemplateSaveButton")
         self.save_template_btn.setMinimumHeight(34)
         self.save_template_btn.setMinimumWidth(104)
         self.save_template_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.save_template_btn.setToolTip("未选择模板时把当前参数保存为新模板；选择模板后点击可更新该模板")
+        self.save_template_btn.setToolTip(tr("未选择模板时把当前参数保存为新模板；选择模板后点击可更新该模板"))
         self.save_template_btn.clicked.connect(self._on_save_template_clicked)
         row.addWidget(self.save_template_btn)
         layout.addLayout(row)
@@ -156,7 +157,7 @@ class ParamsPanel(QWidget):
         self._templates = template_store.list_templates()
         self._template_refreshing = True
         self.template_combo.clear()
-        self.template_combo.addItem("选择配置模板…", None)
+        self.template_combo.addItem(tr("选择配置模板…"), None)
         for entry in self._templates:
             self.template_combo.addItem(entry["name"], entry["name"])
         target = 0
@@ -173,11 +174,11 @@ class ParamsPanel(QWidget):
             return
         current = self._current_template_name()
         if current:
-            self.save_template_btn.setText("保存模板")
-            self.save_template_btn.setToolTip(f"把当前参数保存到模板“{current}”，覆盖其原配置")
+            self.save_template_btn.setText(tr("保存模板"))
+            self.save_template_btn.setToolTip(tr("把当前参数保存到模板“{}”，覆盖其原配置").format(current))
         else:
-            self.save_template_btn.setText("新建模板")
-            self.save_template_btn.setToolTip("把当前参数保存为一个新模板（自动命名为“我的模板 N”）")
+            self.save_template_btn.setText(tr("新建模板"))
+            self.save_template_btn.setToolTip(tr("把当前参数保存为一个新模板（自动命名为“我的模板 N”）"))
 
     def _on_template_selected(self, index: int) -> None:
         if self._template_refreshing or index < 0:
@@ -191,7 +192,7 @@ class ParamsPanel(QWidget):
             return
         self.apply_config(entry["config"])
         self._schedule_autosave()
-        self._log(f"已套用配置模板：“{entry['name']}”")
+        self._log(tr("已套用配置模板：“{}”").format(entry["name"]))
 
     def apply_named_template(self, name: str) -> bool:
         entry = self._find_template_entry(name)
@@ -203,7 +204,7 @@ class ParamsPanel(QWidget):
         self.refresh_templates(select_name=name)
         self.apply_config(entry["config"])
         self._schedule_autosave()
-        self._log(f"已套用配置模板：“{name}”")
+        self._log(tr("已套用配置模板：“{}”").format(name))
         return True
 
     def _on_save_template_clicked(self) -> None:
@@ -212,20 +213,20 @@ class ParamsPanel(QWidget):
             try:
                 path = template_store.save_template(current, self.collect_config())
             except Exception as exc:  # noqa: BLE001
-                QMessageBox.critical(self, "保存失败", f"更新模板失败：{exc}")
+                QMessageBox.critical(self, tr("保存失败"), tr("更新模板失败：{}").format(exc))
                 return
-            self._log(f"已更新配置模板：“{current}”（{path}）")
-            QMessageBox.information(self, "保存成功", f"已更新配置模板：“{current}”")
+            self._log(tr("已更新配置模板：“{}”（{}）").format(current, path))
+            QMessageBox.information(self, tr("保存成功"), tr("已更新配置模板：“{}”").format(current))
             return
         # 新建模板：不再弹名称输入框，直接自动生成唯一名称保存并选中
-        name = template_store.unique_template_name("我的模板")
+        name = template_store.unique_template_name(tr("我的模板"))
         try:
             path = template_store.save_template(name, self.collect_config())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "保存失败", f"保存模板失败：{exc}")
+            QMessageBox.critical(self, tr("保存失败"), tr("保存模板失败：{}").format(exc))
             return
         self.refresh_templates(select_name=name)
-        self._log(f"已保存配置模板：“{name}”（{path}）")
+        self._log(tr("已保存配置模板：“{}”（{}）").format(name, path))
 
     def _on_template_context_menu(self, pos) -> None:
         """模板下拉列表项右键菜单：重命名该模板。"""
@@ -238,7 +239,7 @@ class ParamsPanel(QWidget):
             return
         self.template_combo.setCurrentIndex(index.row())
         menu = RoundedMenu(view)
-        act_rename = menu.addAction("重命名…")
+        act_rename = menu.addAction(tr("重命名…"))
         chosen = menu.exec(view.viewport().mapToGlobal(pos))
         if chosen is act_rename:
             self._on_rename_template_clicked()
@@ -257,14 +258,14 @@ class ParamsPanel(QWidget):
         try:
             renamed = template_store.rename_template(current, new_name)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "重命名失败", str(exc))
+            QMessageBox.warning(self, tr("重命名失败"), str(exc))
             return
         if not renamed:
-            QMessageBox.warning(self, "重命名失败", f"模板“{current}”不存在或已被删除。")
+            QMessageBox.warning(self, tr("重命名失败"), tr("模板“{}”不存在或已被删除。").format(current))
             self.refresh_templates()
             return
         self.refresh_templates(select_name=new_name)
-        self._log(f"已将模板“{current}”重命名为“{new_name}”")
+        self._log(tr("已将模板“{}”重命名为“{}”").format(current, new_name))
 
     # ------------------------------------------------------------------ UI skeleton
     def _build_ui(self) -> None:
@@ -292,10 +293,10 @@ class ParamsPanel(QWidget):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 2)
         header.setSpacing(8)
-        title = QLabel("参数设置", self.card)
+        title = QLabel(tr("参数设置"), self.card)
         title.setObjectName("CardTitle")
         header.addWidget(title)
-        subtitle = QLabel("按公文排版习惯自动识别并格式化", self.card)
+        subtitle = QLabel(tr("按公文排版习惯自动识别并格式化"), self.card)
         subtitle.setObjectName("CardSubtitle")
         header.addWidget(subtitle)
         header.addStretch(1)
@@ -304,7 +305,7 @@ class ParamsPanel(QWidget):
         self.toggle_sections_btn.setFixedSize(32, 32)
         self.toggle_sections_btn.setIconSize(QSize(20, 20))
         self.toggle_sections_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.toggle_sections_btn.setAccessibleName("全部折叠或展开参数分区")
+        self.toggle_sections_btn.setAccessibleName(tr("全部折叠或展开参数分区"))
         self.toggle_sections_btn.clicked.connect(self._toggle_all_sections)
         header.addWidget(self.toggle_sections_btn)
         self.card.body.addLayout(header)
@@ -372,10 +373,10 @@ class ParamsPanel(QWidget):
         try:
             path = save_user_config(self.collect_config())
         except Exception as exc:  # noqa: BLE001
-            self.config_status_label.setFullText(f"自动保存失败：{exc}")
-            self._log(f"自动保存配置失败：{exc}")
+            self.config_status_label.setFullText(tr("自动保存失败：{}").format(exc))
+            self._log(tr("自动保存配置失败：{}").format(exc))
             return
-        self.config_status_label.setFullText(f"参数已自动保存至：{path}")
+        self.config_status_label.setFullText(tr("参数已自动保存至：{}").format(path))
 
     def cancel_autosave(self) -> None:
         self._autosave_timer.stop()
@@ -394,7 +395,7 @@ class ParamsPanel(QWidget):
         return presets
 
     def _make_label(self, text: str) -> QLabel:
-        label = QLabel(text, self.card)
+        label = QLabel(tr(text), self.card)
         label.setObjectName("FieldLabel")
         label.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         return label
@@ -416,7 +417,9 @@ class ParamsPanel(QWidget):
         combo.setEditable(True)
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         combo.setMaxVisibleItems(18)
-        combo.addItems(self._font_options(role))
+        # 字体名属于数据（回写配置），仅分隔提示随界面语言翻译
+        for option in self._font_options(role):
+            combo.addItem(tr(option) if option == SEPARATOR_TEXT else option, option)
         combo.setMinimumWidth(110)
         combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         completer = combo.completer()
@@ -434,7 +437,7 @@ class ParamsPanel(QWidget):
         combo = WheelSafeComboBox(self.card)
         combo.setEditable(True)
         combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        combo.addItems(list(FONT_SIZE_MAP.keys()))
+        combo.addItems([tr(label) for label in FONT_SIZE_MAP.keys()])
         combo.setMinimumWidth(84)
         combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         completer = combo.completer()
@@ -446,15 +449,17 @@ class ParamsPanel(QWidget):
 
     def _combo_cell(self, label: str, key: str, options: List[str]) -> List[tuple]:
         combo = WheelSafeComboBox(self.card)
-        combo.addItems(list(options))
+        # 显示译文、数据保存原始中文值，确保配置/引擎逻辑不随界面语言变化
+        for option in options:
+            combo.addItem(tr(option), option)
         combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.entries[key] = combo
         return self._pair(self._make_label(label), combo)
 
     def _check(self, text: str, key: str, tooltip: str = "") -> QCheckBox:
-        cb = QCheckBox(text, self.card)
+        cb = QCheckBox(tr(text), self.card)
         if tooltip:
-            cb.setToolTip(tooltip)
+            cb.setToolTip(tr(tooltip))
         self.checks[key] = cb
         return cb
 
@@ -463,7 +468,7 @@ class ParamsPanel(QWidget):
         return [(checkbox, 0, 2)]
 
     def _on_font_text_changed(self, combo: QComboBox, text: str) -> None:
-        if text == SEPARATOR_TEXT:
+        if text in (SEPARATOR_TEXT, tr(SEPARATOR_TEXT)):
             last_valid = combo.property("lastValidFont") or ""
             combo.blockSignals(True)
             combo.setEditText(last_valid)
@@ -473,7 +478,7 @@ class ParamsPanel(QWidget):
 
     # ------------------------------------------------------------------ sections
     def _add_section(self, title: str, help_text: Optional[str]) -> None:
-        section = CollapsibleSection(title, help_text or "", self._on_help, self.card)
+        section = CollapsibleSection(tr(title), tr(help_text or ""), self._on_help, self.card)
         self.sections.append(section)
         self.card.body.addWidget(section)
         # 手动折叠/展开单个分区后同步「全部折叠/展开」按钮图标
@@ -674,7 +679,8 @@ class ParamsPanel(QWidget):
         self.english_dependent_widgets = [self.entries["english_font"]]
         blank_label = self._make_label("TXT/MD空行处理")
         blank_mode = WheelSafeComboBox(self.card)
-        blank_mode.addItems(BLANK_LINE_MODE_OPTIONS)
+        for option in BLANK_LINE_MODE_OPTIONS:
+            blank_mode.addItem(tr(option), option)
         blank_mode.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         # 最小宽度不跟着最长选项文字走（否则窄面板放不下）；下拉弹窗里仍显示完整选项
         blank_mode.setSizeAdjustPolicy(
@@ -702,14 +708,14 @@ class ParamsPanel(QWidget):
         self.config_status_label = ElidedLabel("", parent)
         self.config_status_label.setObjectName("ConfigPathHint")
         self.config_status_label.setFullText(
-            f"参数修改自动保存至：{config_store.user_config_path()}"
+            tr("参数修改自动保存至：{}").format(config_store.user_config_path())
         )
         row.addWidget(self.config_status_label, 1)
-        self.reset_defaults_btn = QPushButton("恢复内置默认", parent)
+        self.reset_defaults_btn = QPushButton(tr("恢复内置默认"), parent)
         self.reset_defaults_btn.setMinimumHeight(34)
         self.reset_defaults_btn.setMinimumWidth(112)
         self.reset_defaults_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.reset_defaults_btn.setToolTip("将所有参数恢复为内置默认值")
+        self.reset_defaults_btn.setToolTip(tr("将所有参数恢复为内置默认值"))
         self.reset_defaults_btn.clicked.connect(self.reset_defaults)
         row.addWidget(self.reset_defaults_btn)
         (target_layout if target_layout is not None else self.card.body).addLayout(row)
@@ -723,7 +729,7 @@ class ParamsPanel(QWidget):
         for section in self.sections:
             section.set_expanded(expand)
         self._sync_toggle_sections_button()
-        self._log("已展开所有参数分区。" if expand else "已折叠所有参数分区。")
+        self._log(tr("已展开所有参数分区。") if expand else tr("已折叠所有参数分区。"))
 
     def _sync_toggle_sections_button(self) -> None:
         button = getattr(self, "toggle_sections_btn", None)
@@ -731,7 +737,7 @@ class ParamsPanel(QWidget):
             return
         all_expanded = all(section.expanded for section in self.sections)
         icon_name = "collapse_all.svg" if all_expanded else "expand_all.svg"
-        tooltip = "全部折叠" if all_expanded else "全部展开"
+        tooltip = tr("全部折叠") if all_expanded else tr("全部展开")
         button.setToolTip(tooltip)
         button.setAccessibleDescription(tooltip)
         tokens = tokens_for(self._current_theme_id())
@@ -779,8 +785,17 @@ class ParamsPanel(QWidget):
             return str(value)
         for label, pts in FONT_SIZE_MAP.items():
             if abs(float(pts) - numeric) < 1e-6:
-                return label
+                return tr(label)
         return f"{numeric:g}"
+
+    @staticmethod
+    def _size_label_to_pts(text: str) -> Optional[float]:
+        if text in FONT_SIZE_MAP:
+            return FONT_SIZE_MAP[text]
+        for label, pts in FONT_SIZE_MAP.items():
+            if tr(label) == text:
+                return pts
+        return None
 
     def _set_widget_value(self, widget: QWidget, key: str, value) -> None:
         if isinstance(widget, QComboBox):
@@ -799,7 +814,9 @@ class ParamsPanel(QWidget):
                     widget.setEditText(text)
                     widget.setProperty("lastValidFont", text)
                 else:
-                    idx = widget.findText(text)
+                    idx = widget.findData(text)
+                    if idx < 0:
+                        idx = widget.findText(text)
                     if idx >= 0:
                         widget.setCurrentIndex(idx)
                     else:
@@ -833,23 +850,27 @@ class ParamsPanel(QWidget):
         config: dict = {}
         for key, widget in self.entries.items():
             if isinstance(widget, QComboBox):
-                value = widget.currentText().strip()
+                if not widget.isEditable() and widget.currentData() is not None:
+                    value = str(widget.currentData()).strip()
+                else:
+                    value = widget.currentText().strip()
             elif isinstance(widget, QLineEdit):
                 value = widget.text().strip()
             else:  # pragma: no cover - defensive
                 value = str(widget.property("value") or "")
-            if isinstance(widget, QComboBox) and widget.isEditable() and value == SEPARATOR_TEXT:
+            if isinstance(widget, QComboBox) and widget.isEditable() and value in (SEPARATOR_TEXT, tr(SEPARATOR_TEXT)):
                 value = str(widget.property("lastValidFont") or "").strip()
             if value == "" and key in DEFAULT_CONFIG:
                 config[key] = DEFAULT_CONFIG[key]
             elif key.endswith("_size"):
-                if isinstance(widget, QComboBox) and value in FONT_SIZE_MAP:
-                    config[key] = FONT_SIZE_MAP[value]
+                size_pts = self._size_label_to_pts(value) if isinstance(widget, QComboBox) else None
+                if size_pts is not None:
+                    config[key] = size_pts
                 else:
                     try:
                         config[key] = float(value)
                     except (TypeError, ValueError):
-                        self._log(f"警告: 无效的字号值 '{value}' for '{key}'. 使用默认值 16pt。")
+                        self._log(tr("警告: 无效的字号值 '{}' for '{}'. 使用默认值 16pt。").format(value, key))
                         config[key] = 16.0
             else:
                 try:
@@ -865,4 +886,4 @@ class ParamsPanel(QWidget):
     def reset_defaults(self) -> None:
         self.apply_config(DEFAULT_CONFIG)
         self._schedule_autosave()
-        self._log("已恢复内置默认配置。")
+        self._log(tr("已恢复内置默认配置。"))

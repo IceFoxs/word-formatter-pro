@@ -6,6 +6,8 @@ Location: ${user.home}/.icewords/template/<name>.json
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import json
 import os
 import re
@@ -55,14 +57,14 @@ def set_template_dir(path: Optional[str]) -> Path:
 def validate_template_name(name: Optional[str]) -> Tuple[bool, str]:
     cleaned = (name or "").strip()
     if not cleaned:
-        return False, "模板名称不能为空。"
+        return False, tr("模板名称不能为空。")
     if len(cleaned) > MAX_TEMPLATE_NAME_LEN:
-        return False, f"模板名称不能超过 {MAX_TEMPLATE_NAME_LEN} 个字符。"
+        return False, tr("模板名称不能超过 {} 个字符。").format(MAX_TEMPLATE_NAME_LEN)
     if cleaned in (".", "..") or cleaned.endswith(".") or RE_INVALID_NAME_CHARS.search(cleaned):
-        return False, '模板名称不能包含 < > : " / \\ | ? * 等字符，也不能以点结尾。'
+        return False, tr('模板名称不能包含 < > : " / \\ | ? * 等字符，也不能以点结尾。')
     stem = cleaned.split(".")[0].upper()
     if stem in _WINDOWS_RESERVED:
-        return False, "该名称是系统保留名称，请换一个名称。"
+        return False, tr("该名称是系统保留名称，请换一个名称。")
     return True, ""
 
 
@@ -160,14 +162,14 @@ def rename_template(old_name: str, new_name: str) -> bool:
         return False
     new_path = template_path(new_clean)
     if new_path.exists():
-        raise FileExistsError("已存在同名模板。")
+        raise FileExistsError(tr("已存在同名模板。"))
     old_path.rename(new_path)
     return True
 
 
 def unique_template_name(base: str) -> str:
     existing = {entry["name"] for entry in list_templates()}
-    candidate = base.strip() or "我的模板"
+    candidate = base.strip() or tr("我的模板")
     if candidate not in existing:
         return candidate
     index = 2
@@ -240,7 +242,7 @@ def migrate_legacy_configuration() -> Dict[str, object]:
     legacy_home = config_store.legacy_app_home_dir()
     if config_store.migrate_legacy_app_home():
         report["home_migrated"] = True
-        details.append(f"已从旧配置目录迁移: {legacy_home} → {config_store.app_home_dir()}")
+        details.append(tr("已从旧配置目录迁移: {} → {}").format(legacy_home, config_store.app_home_dir()))
 
     legacy_config = config_store.legacy_platform_config_path()
     new_config = config_store.user_config_path()
@@ -252,9 +254,9 @@ def migrate_legacy_configuration() -> Dict[str, object]:
                 with open(new_config, "w", encoding="utf-8") as handle:
                     json.dump(_ordered_config(raw), handle, ensure_ascii=False, indent=4)
                 report["config_migrated"] = True
-                details.append(f"已迁移旧配置: {legacy_config} → {new_config}")
+                details.append(tr("已迁移旧配置: {} → {}").format(legacy_config, new_config))
         except Exception as exc:  # noqa: BLE001
-            details.append(f"旧配置迁移失败: {exc}")
+            details.append(tr("旧配置迁移失败: {}").format(exc))
 
     # Old single-file template bundle (templates.json beside legacy config.json)
     legacy_bundle = legacy_config.with_name("templates.json")
@@ -273,9 +275,9 @@ def migrate_legacy_configuration() -> Dict[str, object]:
                         continue
                     save_template(str(name), normalize_loaded_config(config))
                     migrated_templates += 1
-                    details.append(f"已迁移模板: {name}")
+                    details.append(tr("已迁移模板: {}").format(name))
         except Exception as exc:  # noqa: BLE001
-            details.append(f"旧模板迁移失败: {exc}")
+            details.append(tr("旧模板迁移失败: {}").format(exc))
 
     # Templates left in the default directory while a custom directory is active
     default_dir = default_template_dir()
@@ -283,9 +285,9 @@ def migrate_legacy_configuration() -> Dict[str, object]:
         copied, skipped = migrate_templates(default_dir, target_dir, move=False)
         migrated_templates += copied
         if copied:
-            details.append(f"已从默认模板目录复制 {copied} 个模板到当前目录")
+            details.append(tr("已从默认模板目录复制 {} 个模板到当前目录").format(copied))
         if skipped:
-            details.append(f"跳过 {skipped} 个同名或无效模板")
+            details.append(tr("跳过 {} 个同名或无效模板").format(skipped))
 
     report["templates_migrated"] = migrated_templates
     return report

@@ -142,3 +142,124 @@ class TestLanguageSegmented:
         assert switcher.current_language() == "zh_CN"
         assert switcher.button("zh_CN").isChecked() is True
         switcher.deleteLater()
+
+
+class TestTranslationCatalog:
+    def test_catalogs_cover_every_supported_non_source_language(self):
+        for code in i18n.SUPPORTED_LANGUAGES:
+            if code == i18n.DEFAULT_LANGUAGE:
+                continue
+            path = i18n.LOCALES_DIR / f"{code}.json"
+            assert path.is_file(), path
+            catalog = json.loads(path.read_text(encoding="utf-8"))
+            assert catalog, code
+            # 每条译文都非空（部分繁体字形与简体相同，不强制与源文案不同）
+            for source, target in catalog.items():
+                assert isinstance(target, str) and target.strip()
+
+    def test_translate_uses_catalog_and_falls_back_to_source(self):
+        assert i18n.translate("开始处理", "en") == "Start"
+        assert i18n.translate("开始处理", "zh_TW") == "開始處理"
+        assert i18n.translate("开始处理", "zh_CN") == "开始处理"
+        # 未收录的文案回退原文
+        assert i18n.translate("未收录的文案", "en") == "未收录的文案"
+
+    def test_tr_follows_active_language(self, qapp, ui_home):
+        try:
+            i18n.set_active_language("en")
+            assert i18n.tr("开始处理") == "Start"
+            assert i18n.tr("{} 个文件").format(3) == "3 files"
+            i18n.set_active_language("zh_TW")
+            assert i18n.tr("开始处理") == "開始處理"
+            i18n.set_active_language("zh_CN")
+            assert i18n.tr("开始处理") == "开始处理"
+        finally:
+            i18n.set_active_language("zh_CN")
+
+
+class TestTranslatedWidgets:
+    def test_nav_sidebar_translates_titles_and_tooltips(self, qapp, ui_home):
+        from wfp.ui.nav_sidebar import NavSidebar
+
+        try:
+            i18n.set_active_language("en")
+            sidebar = NavSidebar()
+            button = sidebar.add_item("layout", "文档排版", "nav_layout.svg")
+            assert button.title == "Formatting"
+            assert button.toolTip() == "Formatting"
+            assert sidebar.settings_btn.title == "Settings"
+            sidebar.set_collapsed(True, emit=False)
+            assert sidebar.toggle_btn.toolTip() == "Show sidebar"
+            sidebar.deleteLater()
+
+            i18n.set_active_language("zh_TW")
+            tw_sidebar = NavSidebar()
+            tw_button = tw_sidebar.add_item("layout", "文档排版", "nav_layout.svg")
+            assert tw_button.title == "文件排版"
+            assert tw_sidebar.settings_btn.title == "設定"
+            tw_sidebar.deleteLater()
+        finally:
+            i18n.set_active_language("zh_CN")
+
+
+class TestFullUiCatalogCoverage:
+    def test_catalogs_share_identical_keys(self):
+        en = json.loads((i18n.LOCALES_DIR / "en.json").read_text(encoding="utf-8"))
+        tw = json.loads((i18n.LOCALES_DIR / "zh_TW.json").read_text(encoding="utf-8"))
+        assert set(en) == set(tw)
+        # 关键界面文案均已收录
+        for key in (
+            "参数设置",
+            "页面设置",
+            "正文与层级",
+            "标题样式",
+            "表格内容（实验功能）",
+            "其他元素",
+            "通用开关",
+            "输出目录",
+            "预览配置",
+            "更新管理",
+            "处理详情",
+            "字体检查：配置字体均可用。",
+        ):
+            assert key in en, key
+            assert key in tw, key
+
+    def test_theme_display_name_follows_language(self, qapp, ui_home):
+        from wfp.ui.theme import theme_display_name
+
+        try:
+            i18n.set_active_language("zh_CN")
+            assert theme_display_name("light_snow") == "素雪 Snow"
+            i18n.set_active_language("en")
+            assert theme_display_name("light_snow") == "Snow"
+            i18n.set_active_language("zh_TW")
+            assert theme_display_name("light_snow") == "素雪 Snow"
+        finally:
+            i18n.set_active_language("zh_CN")
+
+    def test_params_panel_translates_labels_but_keeps_font_data(self, qapp, ui_home):
+        from wfp.config import DEFAULT_CONFIG
+        from wfp.ui.params_panel import ParamsPanel
+
+        try:
+            i18n.set_active_language("en")
+            panel = ParamsPanel()
+            panel.apply_config(DEFAULT_CONFIG)
+            from PySide6.QtWidgets import QLabel
+
+            label_texts = {lbl.text() for lbl in panel.findChildren(QLabel)}
+            assert "Heading 1 font" in label_texts
+            assert "Heading 1 size" in label_texts
+            # 英文字号显示译文，但回写配置仍是原始中文字体名与数值字号
+            assert panel.entries["h1_size"].currentText() == "No. 3 (16pt)"
+            assert panel.entries["h1_font"].currentText() == "黑体"
+            cfg = panel.collect_config()
+            assert cfg["title_font"] == DEFAULT_CONFIG["title_font"]
+            assert cfg["h1_font"] == DEFAULT_CONFIG["h1_font"]
+            assert cfg["body_font"] == DEFAULT_CONFIG["body_font"]
+            assert cfg["h1_size"] == 16
+            assert cfg["blank_line_mode"] == DEFAULT_CONFIG["blank_line_mode"]
+            panel.deleteLater()
+        finally:
+            i18n.set_active_language("zh_CN")

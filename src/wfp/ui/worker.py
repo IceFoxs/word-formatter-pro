@@ -11,6 +11,7 @@ from typing import Callable, List, Optional
 from PySide6.QtCore import QObject, Signal
 
 from ..engine.core import LegacyConversionUnavailable, WordProcessor
+from ..i18n import tr
 from ..platform.paths import formatted_output_stem, unique_output_path
 from ..engine.legacy import (
     WPSAppManager,
@@ -84,8 +85,8 @@ class FormatWorker(QObject):
                         self._process_text(processor)
             except Exception as exc:  # noqa: BLE001
                 logger.exception("处理过程中发生严重错误")
-                self.log.emit(f"\n处理过程中发生严重错误：\n{exc}")
-                self.progress.emit(100.0, "处理失败")
+                self.log.emit(tr("\n处理过程中发生严重错误：\n{}").format(exc))
+                self.progress.emit(100.0, tr("处理失败"))
                 self.error.emit(str(exc))
         finally:
             uninitialize_com_for_thread(com_initialized, self._log)
@@ -97,16 +98,16 @@ class FormatWorker(QObject):
         for i, input_path in enumerate(self.files, start=1):
             base_name = os.path.basename(input_path)
             index = i - 1
-            self.progress.emit((i - 1) / total * 100, f"处理中 {i}/{total}: {base_name}")
+            self.progress.emit((i - 1) / total * 100, tr("处理中 {}/{}: {}").format(i, total, base_name))
             self._file_log_buffer = []
             self.file_state.emit({"index": index, "status": "running", "input": input_path})
             try:
                 try:
-                    self._log(f"\n--- 开始处理文件 {i}/{total}: {base_name} ---")
+                    self._log(tr("\n--- 开始处理文件 {}/{}: {} ---").format(i, total, base_name))
                     output_name = formatted_output_stem(os.path.splitext(base_name)[0])
                     output_path = unique_output_path(self.output_dir, output_name)
                     processor.format_document(input_path, str(output_path))
-                    self._log(f"✓ 文件处理成功，已保存至: {output_path}")
+                    self._log(tr("✓ 文件处理成功，已保存至: {}").format(output_path))
                     success_count += 1
                     self.file_state.emit(
                         {
@@ -118,27 +119,27 @@ class FormatWorker(QObject):
                         }
                     )
                 except LegacyConversionUnavailable as exc:
-                    self._log(f"\n已跳过旧格式文件 {base_name}：\n{exc}")
+                    self._log(tr("\n已跳过旧格式文件 {}：\n{}").format(base_name, exc))
                     skipped_count += 1
                     self.file_state.emit(
                         {
                             "index": index,
                             "status": "skipped",
                             "input": input_path,
-                            "message": "旧格式文件，当前环境无法转换（仅 Windows 支持 WPS/Word 转换）",
+                            "message": tr("旧格式文件，当前环境无法转换（仅 Windows 支持 WPS/Word 转换）"),
                             "details": "\n".join(self._file_log_buffer or []),
                         }
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.exception("处理文件失败: %s", input_path)
-                    self._log(f"\n✗ 处理文件 {base_name} 时发生严重错误：\n{exc}")
+                    self._log(tr("\n✗ 处理文件 {} 时发生严重错误：\n{}").format(base_name, exc))
                     fail_count += 1
                     self.file_state.emit(
                         {
                             "index": index,
                             "status": "failed",
                             "input": input_path,
-                            "message": str(exc).splitlines()[0][:120] if str(exc) else "处理失败",
+                            "message": str(exc).splitlines()[0][:120] if str(exc) else tr("处理失败"),
                             "details": "\n".join(self._file_log_buffer or []),
                         }
                     )
@@ -147,19 +148,23 @@ class FormatWorker(QObject):
                 processor._cleanup_temp_files()
 
         if self.single_mode:
-            summary_message = (
-                f"单独处理完成：{os.path.basename(self.files[0]) if self.files else ''}\n\n"
-                f"成功: {success_count}个\n跳过: {skipped_count}个\n失败: {fail_count}个"
+            summary_message = tr(
+                "单独处理完成：{}\n\n成功: {}个\n跳过: {}个\n失败: {}个"
+            ).format(
+                os.path.basename(self.files[0]) if self.files else "",
+                success_count,
+                skipped_count,
+                fail_count,
             )
         else:
-            summary_message = (
-                f"批量处理完成！\n\n成功: {success_count}个\n跳过: {skipped_count}个\n失败: {fail_count}个"
-            )
+            summary_message = tr(
+                "批量处理完成！\n\n成功: {}个\n跳过: {}个\n失败: {}个"
+            ).format(success_count, skipped_count, fail_count)
         if fail_count > 0:
-            summary_message += "\n\n失败详情请查看日志窗口。"
+            summary_message += tr("\n\n失败详情请查看日志窗口。")
         self.progress.emit(
             100,
-            f"完成（成功 {success_count} / 跳过 {skipped_count} / 失败 {fail_count}）",
+            tr("完成（成功 {} / 跳过 {} / 失败 {}）").format(success_count, skipped_count, fail_count),
         )
         self._log(f"\n{summary_message}")
         self.summary.emit(
@@ -172,22 +177,22 @@ class FormatWorker(QObject):
         )
 
     def _process_text(self, processor: WordProcessor) -> None:
-        self.progress.emit(20, "处理文本...")
+        self.progress.emit(20, tr("处理文本..."))
         temp_file_path = None
         try:
             fd, temp_file_path = tempfile.mkstemp(suffix=".txt", text=True)
             with os.fdopen(fd, "w", encoding="utf-8") as tmp:
                 tmp.write(self.text_content)
-            self._log("\n--- 开始处理输入的文本 ---")
+            self._log(tr("\n--- 开始处理输入的文本 ---"))
             processor.format_document(temp_file_path, self.output_path)
-            self.progress.emit(100, "完成")
-            self._log("\n排版全部完成！")
+            self.progress.emit(100, tr("完成"))
+            self._log(tr("\n排版全部完成！"))
             self.text_done.emit(self.output_path)
         finally:
             processor._cleanup_temp_files()
             if temp_file_path and os.path.exists(temp_file_path):
                 try:
                     os.remove(temp_file_path)
-                    self._log("  > 输入文本的临时文件已删除")
+                    self._log(tr("  > 输入文本的临时文件已删除"))
                 except OSError:
                     pass

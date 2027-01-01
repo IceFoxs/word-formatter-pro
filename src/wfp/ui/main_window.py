@@ -39,6 +39,7 @@ from ..platform import config_store
 from ..platform.config_store import load_initial_config
 from ..platform.fonts import FontResolver
 from ..platform.paths import unique_output_path
+from ..i18n import tr
 from ..version import APP_NAME, APP_TITLE, PROJECT_URL, __version__
 from .app_log import app_log
 from .detail_dialog import FileDetailDialog
@@ -84,7 +85,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.is_processing = False
         self.worker: Optional[FormatWorker] = None
-        self.setWindowTitle(f"{APP_TITLE} v{__version__}")
+        self.setWindowTitle(f"{tr(APP_TITLE)} v{__version__}")
         self.setWindowIcon(QIcon(asset_path("app_icon.png")))
         # macOS 保留系统原生红黄绿按钮（左上角）；Windows / Linux 使用无边框窗口 +
         # 自绘 Windows 风格窗口按钮（右上角：最小化 / 最大化·还原 / 关闭）。
@@ -267,17 +268,17 @@ class MainWindow(QMainWindow):
         self.sidebar_toggle_btn.setFixedSize(32, 32)
         self.sidebar_toggle_btn.setIconSize(QSize(20, 20))
         self.sidebar_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.sidebar_toggle_btn.setToolTip("收起侧边栏")
-        self.sidebar_toggle_btn.setAccessibleName("收起侧边栏")
+        self.sidebar_toggle_btn.setToolTip(tr("收起侧边栏"))
+        self.sidebar_toggle_btn.setAccessibleName(tr("收起侧边栏"))
         layout.addWidget(self.sidebar_toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         layout.addStretch(1)
 
         if not self._use_native_titlebar:
             # Windows / Linux 无原生菜单栏：在标题栏提供与 macOS 菜单栏一致的「主题」下拉菜单
-            self.theme_menu_btn = MenuButton("主题", bar)
+            self.theme_menu_btn = MenuButton(tr("主题"), bar)
             self.theme_menu_btn.setObjectName("TitleMenuButton")
-            self.theme_menu_btn.setToolTip("切换主题（14 套内置主题）")
+            self.theme_menu_btn.setToolTip(tr("切换主题（14 套内置主题）"))
             self.theme_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.theme_menu_btn.setFixedHeight(30)
             self.theme_menu_btn.setMenu(self._build_theme_menu(self.theme_menu_btn))
@@ -289,7 +290,7 @@ class MainWindow(QMainWindow):
         self.theme_btn.setFixedSize(32, 32)
         self.theme_btn.setIconSize(QSize(20, 20))
         self.theme_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.theme_btn.setAccessibleName("切换主题")
+        self.theme_btn.setAccessibleName(tr("切换主题"))
         self.theme_btn.clicked.connect(self._toggle_theme_mode)
         self._refresh_theme_icon()
         layout.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -301,9 +302,9 @@ class MainWindow(QMainWindow):
         self.github_btn.setFixedSize(32, 32)
         self.github_btn.setIconSize(QSize(20, 20))
         self.github_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.github_btn.setToolTip("打开 GitHub 仓库")
-        self.github_btn.setAccessibleName("GitHub 仓库")
-        self.github_btn.setAccessibleDescription(f"在浏览器中打开项目仓库：{PROJECT_URL}")
+        self.github_btn.setToolTip(tr("打开 GitHub 仓库"))
+        self.github_btn.setAccessibleName(tr("GitHub 仓库"))
+        self.github_btn.setAccessibleDescription(tr("在浏览器中打开项目仓库：{}").format(PROJECT_URL))
         self.github_btn.clicked.connect(self._open_project_repo)
         self._refresh_github_icon()
         layout.addWidget(self.github_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -315,9 +316,9 @@ class MainWindow(QMainWindow):
         self.settings_btn.setFixedSize(32, 32)
         self.settings_btn.setIconSize(QSize(20, 20))
         self.settings_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.settings_btn.setToolTip("设置（主题、配置模板与常用操作）")
-        self.settings_btn.setAccessibleName("设置")
-        self.settings_btn.setAccessibleDescription("打开设置：主题、配置模板与常用操作")
+        self.settings_btn.setToolTip(tr("设置（主题、配置模板与常用操作）"))
+        self.settings_btn.setAccessibleName(tr("设置"))
+        self.settings_btn.setAccessibleDescription(tr("打开设置：主题、配置模板与常用操作"))
         self.settings_btn.clicked.connect(self._open_settings)
         self._refresh_settings_icon()
         layout.addWidget(self.settings_btn, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -478,8 +479,8 @@ class MainWindow(QMainWindow):
         tab_layout = QHBoxLayout(tab_switch)
         tab_layout.setContentsMargins(4, 4, 4, 4)
         tab_layout.setSpacing(4)
-        self.tab_file_btn = QPushButton("文档处理", tab_switch)
-        self.tab_text_btn = QPushButton("文本处理", tab_switch)
+        self.tab_file_btn = QPushButton(tr("文档处理"), tab_switch)
+        self.tab_text_btn = QPushButton(tr("文本处理"), tab_switch)
         self._tab_group = QButtonGroup(self)
         self._tab_group.setExclusive(True)
         for btn in (self.tab_file_btn, self.tab_text_btn):
@@ -505,7 +506,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._build_output_bar(left))
 
         # ---- start button ----
-        self.start_btn = QPushButton("开始处理", left)
+        self.start_btn = QPushButton(tr("开始处理"), left)
         self.start_btn.setObjectName("PrimaryButton")
         self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_btn.setMinimumHeight(46)
@@ -522,7 +523,7 @@ class MainWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(False)
         progress_layout.addWidget(self.progress_bar)
-        self.progress_label = QLabel("就绪", progress_box)
+        self.progress_label = QLabel(tr("就绪"), progress_box)
         self.progress_label.setObjectName("ProgressLabel")
         progress_layout.addWidget(self.progress_label)
         layout.addWidget(progress_box)
@@ -532,11 +533,11 @@ class MainWindow(QMainWindow):
         log_card.setMinimumHeight(160)
         log_header = QHBoxLayout()
         log_header.setContentsMargins(0, 0, 0, 0)
-        log_title = QLabel("操作日志", log_card)
+        log_title = QLabel(tr("操作日志"), log_card)
         log_title.setObjectName("CardHeading")
         log_header.addWidget(log_title)
         log_header.addStretch(1)
-        log_hint = QLabel("实时输出", log_card)
+        log_hint = QLabel(tr("实时输出"), log_card)
         log_hint.setObjectName("CardHint")
         log_header.addWidget(log_hint)
         log_card.body.addLayout(log_header)
@@ -554,10 +555,10 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        heading = QLabel("文档处理列表", card)
+        heading = QLabel(tr("文档处理列表"), card)
         heading.setObjectName("CardHeading")
         header.addWidget(heading)
-        hint = QLabel("可拖拽文件或文件夹", card)
+        hint = QLabel(tr("可拖拽文件或文件夹"), card)
         hint.setObjectName("CardHint")
         header.addWidget(hint)
         header.addStretch(1)
@@ -567,21 +568,21 @@ class MainWindow(QMainWindow):
         actions = QHBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(6)
-        self.add_files_btn = MenuButton("添加文件", card)
+        self.add_files_btn = MenuButton(tr("添加文件"), card)
         self.add_files_btn.setObjectName("AccentButton")
-        self.add_files_btn.setToolTip("添加文件或文件夹到待处理列表")
+        self.add_files_btn.setToolTip(tr("添加文件或文件夹到待处理列表"))
         self._add_menu = RoundedMenu(self.add_files_btn)
-        self._act_add_files = self._add_menu.addAction("添加文件…")
+        self._act_add_files = self._add_menu.addAction(tr("添加文件…"))
         self._act_add_files.triggered.connect(lambda _=False: self._add_files())
-        self._act_add_folder = self._add_menu.addAction("添加文件夹…")
+        self._act_add_folder = self._add_menu.addAction(tr("添加文件夹…"))
         self._act_add_folder.triggered.connect(lambda _=False: self._add_folder())
         self.add_files_btn.setMenu(self._add_menu)
 
-        self.remove_files_btn = QPushButton("移除文件", card)
-        self.remove_files_btn.setToolTip("移除选中的文件")
+        self.remove_files_btn = QPushButton(tr("移除文件"), card)
+        self.remove_files_btn.setToolTip(tr("移除选中的文件"))
         self.remove_files_btn.clicked.connect(self._remove_files)
-        self.clear_list_btn = QPushButton("清空列表", card)
-        self.clear_list_btn.setToolTip("清空整个文件列表")
+        self.clear_list_btn = QPushButton(tr("清空列表"), card)
+        self.clear_list_btn.setToolTip(tr("清空整个文件列表"))
         self.clear_list_btn.clicked.connect(self._clear_list)
         for btn in (self.add_files_btn, self.remove_files_btn, self.clear_list_btn):
             btn.setMinimumHeight(30)
@@ -589,17 +590,17 @@ class MainWindow(QMainWindow):
             actions.addWidget(btn)
         actions.addStretch(1)
 
-        self.reveal_file_btn = QPushButton("定位原文档", card)
+        self.reveal_file_btn = QPushButton(tr("定位原文档"), card)
         self.reveal_file_btn.setObjectName("LinkButton")
         self.reveal_file_btn.setMinimumHeight(28)
         self.reveal_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.reveal_file_btn.setToolTip("在文件管理器中显示选中的原文档")
+        self.reveal_file_btn.setToolTip(tr("在文件管理器中显示选中的原文档"))
         self.reveal_file_btn.clicked.connect(self._reveal_selected_source)
         actions.addWidget(self.reveal_file_btn)
         card.body.addLayout(actions)
 
         # 文件计数胶囊放在操作按钮下方
-        self.count_chip = QLabel("0 个文件", card)
+        self.count_chip = QLabel(tr("{} 个文件").format(0), card)
         self.count_chip.setObjectName("CountChip")
         self.count_chip.setFixedHeight(22)
         count_row = QHBoxLayout()
@@ -609,7 +610,7 @@ class MainWindow(QMainWindow):
         count_row.addStretch(1)
         card.body.addLayout(count_row)
 
-        self.file_list = FileTableWidget("可以拖拽文件或文件夹到这里", card)
+        self.file_list = FileTableWidget(tr("可以拖拽文件或文件夹到这里"), card)
         self.file_list.setObjectName("FileTable")
         self.file_list.setMinimumHeight(120)
         self.file_list.filesDropped.connect(self._add_paths)
@@ -627,17 +628,17 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        heading = QLabel("文本处理", card)
+        heading = QLabel(tr("文本处理"), card)
         heading.setObjectName("CardHeading")
         header.addWidget(heading)
-        hint = QLabel("按 TXT 规则排版，自动 A4", card)
+        hint = QLabel(tr("按 TXT 规则排版，自动 A4"), card)
         hint.setObjectName("CardHint")
         header.addWidget(hint)
         header.addStretch(1)
         card.body.addLayout(header)
 
         self.text_input = QPlainTextEdit(card)
-        self.text_input.setPlaceholderText("在此处输入或粘贴需要排版的文本…")
+        self.text_input.setPlaceholderText(tr("在此处输入或粘贴需要排版的文本…"))
         self.text_input.setMinimumHeight(96)
         card.body.addWidget(self.text_input, 1)
         return card
@@ -648,19 +649,19 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(bar)
         layout.setContentsMargins(10, 7, 8, 7)
         layout.setSpacing(8)
-        title = QLabel("输出目录", bar)
+        title = QLabel(tr("输出目录"), bar)
         title.setObjectName("OutputDirTitle")
         layout.addWidget(title)
         self.output_dir_label = ElidedLabel("", bar)
         self.output_dir_label.setObjectName("OutputDirPath")
         layout.addWidget(self.output_dir_label, 1)
-        self.change_output_btn = QPushButton("更改", bar)
+        self.change_output_btn = QPushButton(tr("更改"), bar)
         self.change_output_btn.setObjectName("OutputDirButton")
         self.change_output_btn.setMinimumHeight(28)
         self.change_output_btn.setMinimumWidth(58)
         self.change_output_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.change_output_btn.setToolTip(
-            "临时更改本次运行的输出目录（永久修改请到 设置 → 常规 → 输出目录）"
+            tr("临时更改本次运行的输出目录（永久修改请到 设置 → 常规 → 输出目录）")
         )
         self.change_output_btn.clicked.connect(self._on_change_output_dir)
         layout.addWidget(self.change_output_btn)
@@ -676,10 +677,10 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "output_dir_label"):
             return
         path = self._effective_output_dir()
-        suffix = "（临时）" if self._session_output_dir is not None else ""
+        suffix = tr("（临时）") if self._session_output_dir is not None else ""
         self.output_dir_label.setFullText(f"{path}{suffix}")
         self.output_dir_label.setToolTip(
-            f"输出目录：{path}{suffix}\n转换时文件将直接保存到该目录，不再弹出选择框。"
+            tr("输出目录：{}{}\n转换时文件将直接保存到该目录，不再弹出选择框。").format(path, suffix)
         )
 
     def _on_change_output_dir(self) -> None:
@@ -687,13 +688,13 @@ class MainWindow(QMainWindow):
         if not start_dir.is_dir():
             start_dir = start_dir.parent if start_dir.parent.is_dir() else Path.home()
         selected = QFileDialog.getExistingDirectory(
-            self, "临时更改输出目录（仅本次运行生效）", str(start_dir)
+            self, tr("临时更改输出目录（仅本次运行生效）"), str(start_dir)
         )
         if not selected:
             return
         self._session_output_dir = Path(selected)
         self._refresh_output_dir_label()
-        self.append_log(f"输出目录已临时修改为：{self._session_output_dir}（仅本次运行生效）")
+        self.append_log(tr("输出目录已临时修改为：{}（仅本次运行生效）").format(self._session_output_dir))
 
     def _on_output_dir_setting_changed(self) -> None:
         self._session_output_dir = None
@@ -727,17 +728,17 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ startup info
     def _log_config_and_fonts(self, config: dict, source: str) -> None:
-        self.append_log(f"已加载配置：{source}")
+        self.append_log(tr("已加载配置：{}").format(source))
         report = self.font_resolver.missing_report(config)
         if report:
-            self.append_log("字体检查：以下配置字体在当前系统缺失，排版时将自动回退：")
+            self.append_log(tr("字体检查：以下配置字体在当前系统缺失，排版时将自动回退："))
             for role, font, replacement in report:
                 if replacement:
-                    self.append_log(f"  · {role}字体 “{font}” → “{replacement}”")
+                    self.append_log("  · " + tr("{}字体 “{}” → “{}”").format(role, font, replacement))
                 else:
-                    self.append_log(f"  · {role}字体 “{font}” → 未找到替代字体，将保留原字体名")
+                    self.append_log("  · " + tr("{}字体 “{}” → 未找到替代字体，将保留原字体名").format(role, font))
         else:
-            self.append_log("字体检查：配置字体均可用。")
+            self.append_log(tr("字体检查：配置字体均可用。"))
 
     # ------------------------------------------------------------------ helpers
     def append_log(self, message: str) -> None:
@@ -781,7 +782,7 @@ class MainWindow(QMainWindow):
 
     def _reset_layout(self) -> None:
         self._apply_splitter_defaults()
-        self.append_app_log("已重置界面布局。")
+        self.append_app_log(tr("已重置界面布局。"))
 
     # ------------------------------------------------------------------ settings / theme
     def _current_theme_id(self) -> str:
@@ -839,7 +840,7 @@ class MainWindow(QMainWindow):
         target = normalize_theme_mode(mode or self._current_theme_mode())
         # 浅色模式显示月亮（提示可切到深色），深色模式显示太阳
         icon_name = "theme_moon.svg" if target == "light" else "theme_sun.svg"
-        tip = "切换为深色模式" if target == "light" else "切换为浅色模式"
+        tip = tr("切换为深色模式") if target == "light" else tr("切换为浅色模式")
         button.setToolTip(tip)
         button.setAccessibleDescription(tip)
         tokens = tokens_for(normalize_theme_id(theme or self._current_theme_id()))
@@ -898,25 +899,25 @@ class MainWindow(QMainWindow):
         文案与顺序（AboutRole / PreferencesRole 会被强制替换为 Qt 标准标题）。
         """
         menu_bar = self.menuBar()
-        holder = menu_bar.addMenu("应用")
+        holder = menu_bar.addMenu(tr("应用"))
         self._native_app_menu_holder = holder
 
-        self._native_about_action = QAction(f"关于 {APP_NAME}", self)
+        self._native_about_action = QAction(tr("关于 {}").format(APP_NAME), self)
         self._native_about_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
         self._native_about_action.triggered.connect(lambda: self._open_settings_page("about"))
 
-        self._native_check_update_action = QAction("检查更新…", self)
+        self._native_check_update_action = QAction(tr("检查更新…"), self)
         self._native_check_update_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
         self._native_check_update_action.triggered.connect(
             lambda: self._open_settings_page("updates", check_updates=True)
         )
 
-        self._native_preferences_action = QAction("偏好设置…", self)
+        self._native_preferences_action = QAction(tr("偏好设置…"), self)
         self._native_preferences_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
         self._native_preferences_action.setShortcut(QKeySequence.StandardKey.Preferences)
         self._native_preferences_action.triggered.connect(self._open_settings)
 
-        self._native_quit_action = QAction(f"退出 {APP_NAME}", self)
+        self._native_quit_action = QAction(tr("退出 {}").format(APP_NAME), self)
         self._native_quit_action.setMenuRole(QAction.MenuRole.QuitRole)
         self._native_quit_action.setShortcut(QKeySequence.StandardKey.Quit)
         self._native_quit_action.triggered.connect(self.close)
@@ -932,7 +933,7 @@ class MainWindow(QMainWindow):
     def _install_native_theme_menu(self) -> None:
         """macOS 系统菜单栏增加「主题」菜单（Qt 会自动移到屏幕顶部菜单栏）。"""
         menu_bar = self.menuBar()
-        self._native_theme_menu = menu_bar.addMenu("主题")
+        self._native_theme_menu = menu_bar.addMenu(tr("主题"))
         self._populate_theme_menu(self._native_theme_menu)
 
     def _sync_theme_actions(self, theme_id: str) -> None:
@@ -975,9 +976,9 @@ class MainWindow(QMainWindow):
         self._sync_theme_actions(target)
         if target != current_id:
             if target_mode != theme_mode(current_id):
-                self.append_app_log(f"已切换为{'深色' if target_mode == 'dark' else '浅色'}模式。")
+                self.append_app_log(tr("已切换为{}模式。").format(tr("深色") if target_mode == "dark" else tr("浅色")))
             else:
-                self.append_app_log(f"已切换为「{theme_display_name(target)}」主题。")
+                self.append_app_log(tr("已切换为「{}」主题。").format(theme_display_name(target)))
 
     def _open_settings(self) -> None:
         self._open_settings_page(None)
@@ -1011,7 +1012,7 @@ class MainWindow(QMainWindow):
         if result.success:
             QTimer.singleShot(900, self._quit_for_update)
         else:
-            self.append_app_log(f"更新失败：{result.message}")
+            self.append_app_log(tr("更新失败：{}").format(result.message))
 
     def _quit_for_update(self) -> None:
         app = QApplication.instance()
@@ -1028,7 +1029,7 @@ class MainWindow(QMainWindow):
         anchor = parent if isinstance(parent, QWidget) else self
         dialog = QDialog(anchor)
         dialog.setProperty("wfpTitlebarBg", "surface")
-        dialog.setWindowTitle("使用说明")
+        dialog.setWindowTitle(tr("使用说明"))
         dialog.resize(660, 680)
         layout = QVBoxLayout(dialog)
         layout.setContentsMargins(14, 14, 14, 12)
@@ -1040,7 +1041,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(viewer, 1)
         bottom = QHBoxLayout()
         bottom.addStretch(1)
-        close_btn = QPushButton("关闭", dialog)
+        close_btn = QPushButton(tr("关闭"), dialog)
         close_btn.setMinimumWidth(88)
         close_btn.clicked.connect(dialog.accept)
         bottom.addWidget(close_btn)
@@ -1049,7 +1050,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ file list management
     def _update_list_placeholder(self) -> None:
-        self.count_chip.setText(f"{self.file_list.count()} 个文件")
+        self.count_chip.setText(tr("{} 个文件").format(self.file_list.count()))
         self.file_list.viewport().update()
         self._update_file_actions()
 
@@ -1069,17 +1070,17 @@ class MainWindow(QMainWindow):
     def _add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self,
-            "添加文件",
+            tr("添加文件"),
             "",
-            "所有支持的文件 (*.docx *.doc *.wps *.txt *.md);;"
-            "Word 文档 (*.docx *.doc);;WPS 文档 (*.wps);;"
-            "纯文本 (*.txt);;Markdown (*.md)",
+            tr("所有支持的文件 (*.docx *.doc *.wps *.txt *.md);;"
+               "Word 文档 (*.docx *.doc);;WPS 文档 (*.wps);;"
+               "纯文本 (*.txt);;Markdown (*.md)"),
         )
         if files:
             self._add_paths(files)
 
     def _add_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "添加文件夹")
+        folder = QFileDialog.getExistingDirectory(self, tr("添加文件夹"))
         if folder:
             self._add_paths([folder])
 
@@ -1103,9 +1104,10 @@ class MainWindow(QMainWindow):
                 folder_name = os.path.basename(os.path.normpath(folder_path)) or folder_path
                 reply = QMessageBox.question(
                     self,
-                    "确认",
-                    f"文件夹“{folder_name}”包含超过 {LARGE_FOLDER_FILE_CONFIRM_THRESHOLD} 个文件，"
-                    "继续扫描可能需要较长时间。\n\n确定继续扫描吗？",
+                    tr("确认"),
+                    tr(
+                        "文件夹“{}”包含超过 {} 个文件，继续扫描可能需要较长时间。\n\n确定继续扫描吗？"
+                    ).format(folder_name, LARGE_FOLDER_FILE_CONFIRM_THRESHOLD),
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                     QMessageBox.StandardButton.No,
                 )
@@ -1120,7 +1122,7 @@ class MainWindow(QMainWindow):
             if os.path.isdir(path):
                 if not self._should_scan_folder(path):
                     skipped_dirs += 1
-                    self.append_log(f"已跳过文件夹: {path}")
+                    self.append_log(tr("已跳过文件夹: {}").format(path))
                     continue
                 for root, _dirs, files in os.walk(path):
                     for name in files:
@@ -1136,9 +1138,9 @@ class MainWindow(QMainWindow):
                     existing.add(path)
                     added_count += 1
         if added_count > 0:
-            self.append_log(f"通过按钮或拖拽添加了 {added_count} 个新文件。")
+            self.append_log(tr("通过按钮或拖拽添加了 {} 个新文件。").format(added_count))
         if skipped_dirs > 0:
-            self.append_log(f"已跳过 {skipped_dirs} 个大文件夹。")
+            self.append_log(tr("已跳过 {} 个大文件夹。").format(skipped_dirs))
         self._update_list_placeholder()
 
     def _row_file_path(self, row: int) -> str:
@@ -1160,7 +1162,7 @@ class MainWindow(QMainWindow):
         name_item = QTableWidgetItem(display_name)
         name_item.setData(FILE_PATH_ROLE, path)
         self.file_list.setItem(row, 0, name_item)
-        status_item = QTableWidgetItem(FILE_STATUS_TEXT["pending"])
+        status_item = QTableWidgetItem(tr(FILE_STATUS_TEXT["pending"]))
         self.file_list.setItem(row, 1, status_item)
         self.file_list.setCellWidget(row, 2, self._build_row_actions(path))
         self._apply_row_state(row, "pending", "", "", "")
@@ -1174,16 +1176,16 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        process_btn = QPushButton("处理", holder)
+        process_btn = QPushButton(tr("处理"), holder)
         process_btn.setObjectName("LinkButton")
         process_btn.setFixedHeight(24)
         process_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        process_btn.setToolTip("仅用当前参数处理这个文档")
+        process_btn.setToolTip(tr("仅用当前参数处理这个文档"))
         process_btn.clicked.connect(lambda _=False, p=path: self._process_single_file(p))
 
         preview_btn = None
         if self._preview_enabled:
-            preview_btn = QPushButton("预览", holder)
+            preview_btn = QPushButton(tr("预览"), holder)
             preview_btn.setObjectName("LinkButton")
             preview_btn.setFixedHeight(24)
             preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1191,24 +1193,24 @@ class MainWindow(QMainWindow):
 
             support = preview_support()
             if support.supported:
-                preview_btn.setToolTip("高保真预览该文档（支持 .docx，使用系统浏览器打开）")
+                preview_btn.setToolTip(tr("高保真预览该文档（支持 .docx，使用系统浏览器打开）"))
             else:
                 preview_btn.setEnabled(False)
-                preview_btn.setToolTip(f"当前系统不支持预览：{support.reason}")
+                preview_btn.setToolTip(tr("当前系统不支持预览：{}").format(support.reason))
             preview_btn.clicked.connect(lambda _=False, p=path: self._preview_file(p))
 
-        btn = QPushButton("详情", holder)
+        btn = QPushButton(tr("详情"), holder)
         btn.setObjectName("LinkButton")
         btn.setFixedHeight(24)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn.setToolTip("查看该文档的处理详情")
+        btn.setToolTip(tr("查看该文档的处理详情"))
         btn.clicked.connect(lambda _=False, p=path: self._show_file_detail(p))
 
-        remove_btn = QPushButton("移除", holder)
+        remove_btn = QPushButton(tr("移除"), holder)
         remove_btn.setObjectName("LinkButton")
         remove_btn.setFixedHeight(24)
         remove_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        remove_btn.setToolTip("从列表中移除该文档（不删除原文件）")
+        remove_btn.setToolTip(tr("从列表中移除该文档（不删除原文件）"))
         remove_btn.clicked.connect(lambda _=False, p=path: self._remove_file_path(p))
 
         layout.addWidget(process_btn)
@@ -1273,7 +1275,7 @@ class MainWindow(QMainWindow):
             name_item.setData(FILE_DETAIL_ROLE, details)
         status_item = self.file_list.item(row, 1)
         if status_item is not None:
-            status_item.setText(FILE_STATUS_TEXT.get(status, status))
+            status_item.setText(tr(FILE_STATUS_TEXT.get(status, status)))
             status_item.setData(FILE_STATUS_ROLE, status)
         self._update_row_tooltip(row)
 
@@ -1285,12 +1287,12 @@ class MainWindow(QMainWindow):
         status = str(name_item.data(FILE_STATUS_ROLE) or "pending")
         output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
         message = str(name_item.data(FILE_MESSAGE_ROLE) or "")
-        lines = [f"原文档：{path}"]
+        lines = [tr("原文档：{}").format(path)]
         if output:
-            lines.append(f"输出文件：{output}")
+            lines.append(tr("输出文件：{}").format(output))
         if message and status in ("failed", "skipped"):
-            lines.append(f"说明：{message}")
-        lines.append("双击：已完成打开输出 / 其它状态定位原文档；右键更多操作")
+            lines.append(tr("说明：{}").format(message))
+        lines.append(tr("双击：已完成打开输出 / 其它状态定位原文档；右键更多操作"))
         tip = "\n".join(lines)
         for col in (0, 1):
             item = self.file_list.item(row, col)
@@ -1371,34 +1373,34 @@ class MainWindow(QMainWindow):
         output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
         has_output = bool(output) and Path(output).exists()
         menu = RoundedMenu(self)
-        act_process_this = menu.addAction("单独处理该文件")
+        act_process_this = menu.addAction(tr("单独处理该文件"))
         act_process_this.setEnabled(not self.is_processing)
         act_process_this.triggered.connect(lambda _=False, p=path: self._process_single_file(p))
         if self._preview_enabled:
-            act_preview = menu.addAction("预览文档…")
+            act_preview = menu.addAction(tr("预览文档…"))
             from .preview_dialog import preview_support
 
             preview_state = preview_support()
             act_preview.setEnabled(preview_state.supported)
             if not preview_state.supported:
-                act_preview.setToolTip(f"当前系统不支持预览：{preview_state.reason}")
+                act_preview.setToolTip(tr("当前系统不支持预览：{}").format(preview_state.reason))
             act_preview.triggered.connect(lambda _=False, p=path: self._preview_file(p))
-        act_detail = menu.addAction("查看处理详情…")
+        act_detail = menu.addAction(tr("查看处理详情…"))
         act_detail.triggered.connect(lambda _=False, p=path: self._show_file_detail(p))
         menu.addSeparator()
-        act_open = menu.addAction("打开输出文件")
+        act_open = menu.addAction(tr("打开输出文件"))
         act_open.setEnabled(has_output)
         act_open.triggered.connect(lambda _=False: self._open_local_path(output))
-        act_show_output = menu.addAction("在文件管理器中显示输出")
+        act_show_output = menu.addAction(tr("在文件管理器中显示输出"))
         act_show_output.setEnabled(bool(output))
         act_show_output.triggered.connect(lambda _=False: self._reveal_path(output))
         menu.addSeparator()
-        act_reveal = menu.addAction("定位原文档位置")
+        act_reveal = menu.addAction(tr("定位原文档位置"))
         act_reveal.triggered.connect(lambda _=False: self._reveal_path(path))
-        act_remove_one = menu.addAction("从列表移除该文件")
+        act_remove_one = menu.addAction(tr("从列表移除该文件"))
         act_remove_one.setEnabled(not self.is_processing)
         act_remove_one.triggered.connect(lambda _=False, p=path: self._remove_file_path(p))
-        act_remove = menu.addAction("从列表移除选中项")
+        act_remove = menu.addAction(tr("从列表移除选中项"))
         act_remove.triggered.connect(lambda _=False: self._remove_files())
         menu.exec(self.file_list.viewport().mapToGlobal(pos))
 
@@ -1428,7 +1430,7 @@ class MainWindow(QMainWindow):
     def _preview_file(self, path: str) -> None:
         """高保真预览 .docx 原文档：生成本地离线预览页并用系统浏览器打开。"""
         if not path or not Path(path).is_file():
-            QMessageBox.warning(self, "文档预览", f"文件不存在：\n{path}")
+            QMessageBox.warning(self, tr("文档预览"), tr("文件不存在：\n{}").format(path))
             return
         from .preview_dialog import open_docx_preview, preview_support
 
@@ -1436,22 +1438,22 @@ class MainWindow(QMainWindow):
         if not support.supported:
             QMessageBox.information(
                 self,
-                "文档预览",
-                f"当前系统不支持文档预览：{support.reason}。\n可使用系统程序打开原文件。",
+                tr("文档预览"),
+                tr("当前系统不支持文档预览：{}。\n可使用系统程序打开原文件。").format(support.reason),
             )
             return
         ext = os.path.splitext(path)[1].lower()
         if ext != ".docx":
             if ext in (".doc", ".wps"):
-                message = "当前仅支持预览 .docx 文档。\n.doc / .wps 文件请先处理后再预览输出文件，或用系统程序打开。"
+                message = tr("当前仅支持预览 .docx 文档。\n.doc / .wps 文件请先处理后再预览输出文件，或用系统程序打开。")
             else:
-                message = "当前仅支持预览 .docx 文档。"
-            QMessageBox.information(self, "文档预览", message)
+                message = tr("当前仅支持预览 .docx 文档。")
+            QMessageBox.information(self, tr("文档预览"), message)
             return
         try:
             open_docx_preview(path, browser_id=self._preview_browser_id)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "文档预览", f"无法打开文档预览：\n{exc}")
+            QMessageBox.warning(self, tr("文档预览"), tr("无法打开文档预览：\n{}").format(exc))
 
     # ------------------------------------------------------------------ processing
     def _prepare_output_dir(self) -> Optional[Path]:
@@ -1459,30 +1461,30 @@ class MainWindow(QMainWindow):
         output_dir_path = self._effective_output_dir()
         try:
             if output_dir_path.exists() and not output_dir_path.is_dir():
-                raise NotADirectoryError(f"不是文件夹：{output_dir_path}")
+                raise NotADirectoryError(tr("不是文件夹：{}").format(output_dir_path))
             output_dir_path.mkdir(parents=True, exist_ok=True)
         except Exception as exc:  # noqa: BLE001
-            message = f"无法创建或访问输出目录：\n{output_dir_path}\n\n{exc}"
-            self.append_log(f"输出目录不可用：{output_dir_path}（{exc}）")
-            QMessageBox.critical(self, "输出目录不可用", message)
+            message = tr("无法创建或访问输出目录：\n{}\n\n{}").format(output_dir_path, exc)
+            self.append_log(tr("输出目录不可用：{}（{}）").format(output_dir_path, exc))
+            QMessageBox.critical(self, tr("输出目录不可用"), message)
             return None
         return output_dir_path
 
     def _begin_processing_ui(self, output_dir_path: Path, extra_log: Optional[str] = None) -> None:
         self._clear_log()
-        self.append_log(f"输出目录：{output_dir_path}")
+        self.append_log(tr("输出目录：{}").format(output_dir_path))
         if extra_log:
             self.append_log(extra_log)
         self.is_processing = True
         self.start_btn.setEnabled(False)
-        self.start_btn.setText("处理中，请稍候...")
+        self.start_btn.setText(tr("处理中，请稍候..."))
         self._set_row_actions_enabled(False)
-        self._set_progress(0, "开始处理...")
+        self._set_progress(0, tr("开始处理..."))
 
     def _process_single_file(self, path: str) -> None:
         """只处理列表中的某一个文件，其它行状态保持不变。"""
         if self.is_processing:
-            QMessageBox.information(self, "提示", "正在处理中，请稍候...")
+            QMessageBox.information(self, tr("提示"), tr("正在处理中，请稍候..."))
             return
         row = self._find_file_row(path)
         if row < 0:
@@ -1491,13 +1493,13 @@ class MainWindow(QMainWindow):
         if should_confirm_processing([path]):
             reply = QMessageBox.question(
                 self,
-                "处理前重要提示",
+                tr("处理前重要提示"),
                 warning_message(),
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Ok,
             )
             if reply != QMessageBox.StandardButton.Ok:
-                self.append_log("用户已取消操作。")
+                self.append_log(tr("用户已取消操作。"))
                 return
 
         output_dir_path = self._prepare_output_dir()
@@ -1506,7 +1508,7 @@ class MainWindow(QMainWindow):
 
         self._begin_processing_ui(
             output_dir_path,
-            f"单独处理：{os.path.basename(path)}",
+            tr("单独处理：{}").format(os.path.basename(path)),
         )
         self._apply_row_state(row, "pending", "", "")
         self.file_list.viewport().update()
@@ -1530,7 +1532,7 @@ class MainWindow(QMainWindow):
 
     def _start_processing(self) -> None:
         if self.is_processing:
-            QMessageBox.information(self, "提示", "正在处理中，请稍候...")
+            QMessageBox.information(self, tr("提示"), tr("正在处理中，请稍候..."))
             return
         active_tab_index = 0 if self.tab_file_btn.isChecked() else 1
         collected_config = self.panel.collect_config()
@@ -1540,25 +1542,25 @@ class MainWindow(QMainWindow):
         if active_tab_index == 0:
             file_list = [self._row_file_path(i) for i in range(self.file_list.count())]
             if not file_list:
-                QMessageBox.warning(self, "警告", "文件列表为空，请先添加文件！")
+                QMessageBox.warning(self, tr("警告"), tr("文件列表为空，请先添加文件！"))
                 return
         else:
             text_content = self.text_input.toPlainText().strip()
             if not text_content:
-                QMessageBox.warning(self, "警告", "文本框内容为空！")
+                QMessageBox.warning(self, tr("警告"), tr("文本框内容为空！"))
                 return
 
         # 只有本次任务真的会调用 Word/WPS 时才弹出处理前确认
         if should_confirm_processing(file_list, text_mode=active_tab_index == 1):
             reply = QMessageBox.question(
                 self,
-                "处理前重要提示",
+                tr("处理前重要提示"),
                 warning_message(),
                 QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Ok,
             )
             if reply != QMessageBox.StandardButton.Ok:
-                self.append_log("用户已取消操作。")
+                self.append_log(tr("用户已取消操作。"))
                 return
 
         output_dir_path = self._prepare_output_dir()
@@ -1571,7 +1573,7 @@ class MainWindow(QMainWindow):
             output_path = str(unique_output_path(output_dir_path, "formatted_document"))
 
         self._reset_file_states()
-        self._begin_processing_ui(output_dir_path, f"输出文件：{output_path}" if output_path else None)
+        self._begin_processing_ui(output_dir_path, tr("输出文件：{}").format(output_path) if output_path else None)
 
         worker = FormatWorker(
             collected_config,
@@ -1593,19 +1595,19 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _on_worker_summary(self, payload: dict) -> None:
-        QMessageBox.information(self, "完成", payload.get("message", "批量处理完成！"))
+        QMessageBox.information(self, tr("完成"), payload.get("message", tr("批量处理完成！")))
 
     def _on_worker_text_done(self, path: str) -> None:
-        QMessageBox.information(self, "完成", f"文档排版成功！\n文件已保存至：\n{path}")
+        QMessageBox.information(self, tr("完成"), tr("文档排版成功！\n文件已保存至：\n{}").format(path))
 
     def _on_worker_error(self, message: str) -> None:
-        QMessageBox.critical(self, "错误", f"处理过程中发生错误：\n{message}")
+        QMessageBox.critical(self, tr("错误"), tr("处理过程中发生错误：\n{}").format(message))
 
     def _restore_after_processing(self) -> None:
         self.is_processing = False
         self.worker = None
         self.start_btn.setEnabled(True)
-        self.start_btn.setText("开始处理")
+        self.start_btn.setText(tr("开始处理"))
         self._set_row_actions_enabled(True)
 
     # ------------------------------------------------------------------ close handling
@@ -1623,8 +1625,8 @@ class MainWindow(QMainWindow):
         if self.is_processing:
             reply = QMessageBox.question(
                 self,
-                "确认",
-                "任务仍在进行中，确定要退出吗？",
+                tr("确认"),
+                tr("任务仍在进行中，确定要退出吗？"),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )

@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from typing import List
 
+from .i18n import tr
+
 __version__ = "1.0.3"
 
 APP_NAME = "Word Formatter Pro"
@@ -61,20 +63,20 @@ def build_info() -> str:
     try:
         data = json.loads((ASSETS_DIR / "build_info.json").read_text(encoding="utf-8-sig"))
     except Exception:  # noqa: BLE001 - 开发环境没有构建信息文件
-        return "源码运行"
+        return tr("源码运行")
     commit = str(data.get("commit") or "").strip()
     date = str(data.get("date") or "").strip()
     parts = [part for part in (commit, date) if part]
-    return " · ".join(parts) if parts else "源码运行"
+    return " · ".join(parts) if parts else tr("源码运行")
 
 
 def about_info_items() -> List[tuple]:
     """关于页“版本信息”卡片的（标题, 值）列表。"""
     return [
-        ("版本", f"v{__version__}"),
-        ("运行平台", platform_label()),
-        ("构建", build_info()),
-        ("运行时", runtime_label()),
+        (tr("版本"), f"v{__version__}"),
+        (tr("运行平台"), platform_label()),
+        (tr("构建"), build_info()),
+        (tr("运行时"), runtime_label()),
     ]
 
 

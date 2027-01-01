@@ -6,6 +6,7 @@ import os
 from typing import Iterable
 
 from ..engine.legacy import IS_WINDOWS, com_available
+from ..i18n import tr
 from ..version import APP_TITLE, __version__
 
 # 仅 .doc/.wps 旧格式在 Windows 下可能需要调用 WPS/Word 转换；
@@ -39,11 +40,7 @@ OTHER_HELP = (
 )
 
 
-def build_help_text() -> str:
-    return f"""
-{APP_TITLE} v{__version__} - 使用说明
-
-本工具旨在提供一键式的专业文档排版体验，支持批量处理和高度自定义。
+_HELP_BODY = """本工具旨在提供一键式的专业文档排版体验，支持批量处理和高度自定义。
 
 【核心功能模式】
 1. 文档处理：可拖拽或添加 .docx, .doc, .wps, .txt, .md 文件。
@@ -93,7 +90,11 @@ def build_help_text() -> str:
 
 【安全提示】
 本工具【绝对不会】修改您的任何原始文件。所有操作都在后台的临时副本上进行，确保源文件100%安全。
-""".strip()
+"""
+
+
+def build_help_text() -> str:
+    return f"{tr(APP_TITLE)} v{__version__} - {tr('使用说明')}\n\n" + tr(_HELP_BODY)
 
 
 def should_confirm_processing(paths: Iterable[str] = (), text_mode: bool = False) -> bool:
@@ -113,7 +114,7 @@ def should_confirm_processing(paths: Iterable[str] = (), text_mode: bool = False
 
 
 def warning_message() -> str:
-    return (
+    return tr(
         "为了防止数据丢失，请在继续前关闭所有已打开的Word和WPS文档（包括wps、表格、PPT等所有文档）。\n\n"
         "本程序在转换 .doc/.wps 旧格式文件时需要调用 Word/WPS 程序，这可能会影响未保存的工作。\n\n"
         "您确定要继续吗？"

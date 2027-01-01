@@ -14,7 +14,8 @@ from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QAbstractButton, QButtonGroup, QGridLayout, QLabel, QVBoxLayout, QWidget
 
-from .theme import current_theme_id, normalize_theme_id, tokens_for
+from ..i18n import tr
+from .theme import current_theme_id, normalize_theme_id, theme_display_name, tokens_for
 from .theme_presets import THEME_SPECS, THEMES
 
 _PREVIEW_W = 132
@@ -40,7 +41,7 @@ class ThemeSwatchButton(QAbstractButton):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFixedSize(_CELL_W, _CELL_H)
-        label = f'{spec.get("name", "")} {spec.get("name_en", "")}'.strip()
+        label = theme_display_name(self.theme_id)
         self.setAccessibleName(label)
         self.setToolTip(label)
 
@@ -150,29 +151,35 @@ class ThemeSwatchButton(QAbstractButton):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(0.7, 0.7, _PREVIEW_W - 1.4, _PREVIEW_H - 1.4), _CORNER, _CORNER)
 
-        # bilingual label below preview
+        # label below preview: bilingual in Chinese, localized otherwise
         text_top = _PREVIEW_H + 10
         name_zh = str(self.spec.get("name", ""))
         name_en = str(self.spec.get("name_en", ""))
+        raw_label = f"{name_zh} {name_en}".strip()
+        display = theme_display_name(self.theme_id)
         font_zh = QFont(self.font())
         font_zh.setPixelSize(13)
         font_zh.setWeight(QFont.Weight.DemiBold if checked else QFont.Weight.Medium)
-        font_en = QFont(self.font())
-        font_en.setPixelSize(12)
         fm_zh = QFontMetrics(font_zh)
-        fm_en = QFontMetrics(font_en)
-        w_zh = fm_zh.horizontalAdvance(name_zh)
-        w_en = fm_en.horizontalAdvance(name_en)
-        gap = 6
-        total = w_zh + gap + w_en
-        x = (_CELL_W - total) / 2.0
         baseline_y = text_top + fm_zh.ascent() + 2
         painter.setFont(font_zh)
         painter.setPen(QColor(cur["text_strong"] if checked else cur["text_body"]))
-        painter.drawText(QPointF(x, baseline_y), name_zh)
-        painter.setFont(font_en)
-        painter.setPen(QColor(cur["text_muted"]))
-        painter.drawText(QPointF(x + w_zh + gap, baseline_y), name_en)
+        if display == raw_label:
+            font_en = QFont(self.font())
+            font_en.setPixelSize(12)
+            fm_en = QFontMetrics(font_en)
+            w_zh = fm_zh.horizontalAdvance(name_zh)
+            w_en = fm_en.horizontalAdvance(name_en)
+            gap = 6
+            total = w_zh + gap + w_en
+            x = (_CELL_W - total) / 2.0
+            painter.drawText(QPointF(x, baseline_y), name_zh)
+            painter.setFont(font_en)
+            painter.setPen(QColor(cur["text_muted"]))
+            painter.drawText(QPointF(x + w_zh + gap, baseline_y), name_en)
+        else:
+            width = fm_zh.horizontalAdvance(display)
+            painter.drawText(QPointF((_CELL_W - width) / 2.0, baseline_y), display)
         painter.end()
 
 
@@ -195,7 +202,7 @@ class ThemeGallery(QWidget):
         self._group.setExclusive(True)
 
         for mode, title in (("light", "浅色主题"), ("dark", "深色主题")):
-            label = QLabel(title, self)
+            label = QLabel(tr(title), self)
             label.setObjectName("ThemeGroupTitle")
             layout.addWidget(label)
             grid = QGridLayout()

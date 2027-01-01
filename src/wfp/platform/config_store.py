@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import json
 import os
 import shutil
@@ -474,24 +476,24 @@ def load_initial_config() -> Tuple[dict, str]:
     if user_path.exists():
         try:
             with open(user_path, "r", encoding="utf-8") as f:
-                return normalize_loaded_config(json.load(f)), f"用户配置: {user_path}"
+                return normalize_loaded_config(json.load(f)), tr("用户配置: {}").format(user_path)
         except Exception as exc:  # corrupted user config -> fall back
-            return dict(SHIPPED_DEFAULT_CONFIG), f"用户配置读取失败({exc})，使用随附默认配置"
+            return dict(SHIPPED_DEFAULT_CONFIG), tr("用户配置读取失败({})，使用随附默认配置").format(exc)
     legacy_path = legacy_platform_config_path()
     if legacy_path.is_file():
         try:
             with open(legacy_path, "r", encoding="utf-8") as f:
-                return normalize_loaded_config(json.load(f)), f"已迁移旧版用户配置: {legacy_path}"
+                return normalize_loaded_config(json.load(f)), tr("已迁移旧版用户配置: {}").format(legacy_path)
         except Exception:
             pass
     for candidate in _legacy_config_candidates():
         if candidate.is_file():
             try:
                 with open(candidate, "r", encoding="utf-8") as f:
-                    return normalize_loaded_config(json.load(f)), f"已迁移旧版默认配置: {candidate}"
+                    return normalize_loaded_config(json.load(f)), tr("已迁移旧版默认配置: {}").format(candidate)
             except Exception:
                 continue
-    return dict(SHIPPED_DEFAULT_CONFIG), "使用内置随附默认配置"
+    return dict(SHIPPED_DEFAULT_CONFIG), tr("使用内置随附默认配置")
 
 
 def save_user_config(config: dict) -> Path:

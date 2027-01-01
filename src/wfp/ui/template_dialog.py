@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import i18n
+from ..i18n import tr
 from ..platform import config_store
 from ..platform import templates as template_store
 from ..platform import updater
@@ -212,7 +213,7 @@ class SettingsDialog(QDialog):
         self.setObjectName("SettingsDialog")
         # 设置对话框内容底色为 @app_bg，原生标题栏跟随同色
         self.setProperty("wfpTitlebarBg", "app_bg")
-        self.setWindowTitle("设置")
+        self.setWindowTitle(tr("设置"))
         self.setMinimumSize(1000, 680)
         self.resize(1120, 780)
         self._build_ui()
@@ -248,7 +249,7 @@ class SettingsDialog(QDialog):
 
         self.search_edit = QLineEdit(sidebar)
         self.search_edit.setObjectName("SettingsSearch")
-        self.search_edit.setPlaceholderText("搜索设置")
+        self.search_edit.setPlaceholderText(tr("搜索设置"))
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.setMinimumHeight(38)
         self.search_edit.textChanged.connect(self._on_search_changed)
@@ -274,9 +275,9 @@ class SettingsDialog(QDialog):
                 spacer.setSizeHint(QSize(1, 12))
                 spacer_row = self.nav_list.count()
                 self.nav_list.addItem(spacer)
-            item = QListWidgetItem(label)
+            item = QListWidgetItem(tr(label))
             item.setData(Qt.ItemDataRole.UserRole, key)
-            item.setData(Qt.ItemDataRole.UserRole + 1, " ".join((label,) + keywords))
+            item.setData(Qt.ItemDataRole.UserRole + 1, " ".join((label, tr(label)) + keywords))
             item.setSizeHint(QSize(190, self.NAV_ROW_HEIGHT))
             self.nav_list.addItem(item)
         self.nav_list.set_divider_rows(divider_rows)
@@ -354,7 +355,7 @@ class SettingsDialog(QDialog):
         return scroll
 
     def _section_label(self, text: str, parent: QWidget) -> QLabel:
-        label = QLabel(text, parent)
+        label = QLabel(tr(text), parent)
         label.setObjectName("SettingsSectionTitle")
         return label
 
@@ -386,11 +387,11 @@ class SettingsDialog(QDialog):
         text_box = QVBoxLayout()
         text_box.setContentsMargins(0, 0, 0, 0)
         text_box.setSpacing(3)
-        title_label = QLabel(title, row)
+        title_label = QLabel(tr(title), row)
         title_label.setObjectName("SettingRowTitle")
         text_box.addWidget(title_label)
         if description:
-            desc_label = QLabel(description, row)
+            desc_label = QLabel(tr(description), row)
             desc_label.setObjectName("SettingRowDesc")
             desc_label.setWordWrap(True)
             text_box.addWidget(desc_label)
@@ -434,7 +435,7 @@ class SettingsDialog(QDialog):
         self.language_switcher.languageChanged.connect(self._on_language_changed)
         self._setting_row(
             language_card,
-            "语言",
+            tr("语言"),
             "",
             self.language_switcher,
             first=True,
@@ -442,17 +443,17 @@ class SettingsDialog(QDialog):
         layout.addWidget(language_card)
 
         # 外观（主题选择已独立为「外观」页，这里展示当前主题并提供入口）
-        layout.addWidget(self._section_label("外观", content))
+        layout.addWidget(self._section_label(tr("外观"), content))
         appearance_card = self._card(content)
-        self.open_appearance_btn = QPushButton("更改外观", appearance_card)
+        self.open_appearance_btn = QPushButton(tr("更改外观"), appearance_card)
         self.open_appearance_btn.setMinimumHeight(34)
         self.open_appearance_btn.setMinimumWidth(110)
         self.open_appearance_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_appearance_btn.clicked.connect(self._goto_appearance)
         self._setting_row(
             appearance_card,
-            "主题外观",
-            "浅色 / 深色共 14 套主题，点击右侧按钮前往「外观」选择，修改后立即生效并自动记住。",
+            tr("主题外观"),
+            tr("浅色 / 深色共 14 套主题，点击右侧按钮前往「外观」选择，修改后立即生效并自动记住。"),
             self.open_appearance_btn,
             first=True,
         )
@@ -464,12 +465,12 @@ class SettingsDialog(QDialog):
         layout.addWidget(appearance_card)
 
         # 输出
-        layout.addWidget(self._section_label("输出", content))
+        layout.addWidget(self._section_label(tr("输出"), content))
         output_card = self._card(content)
         self._setting_row(
             output_card,
-            "输出目录",
-            "文档处理与文本处理均保存到该目录，转换时不再弹出选择框；默认为系统“下载”目录，主界面也可临时修改。",
+            tr("输出目录"),
+            tr("文档处理与文本处理均保存到该目录，转换时不再弹出选择框；默认为系统“下载”目录，主界面也可临时修改。"),
             None,
             first=True,
         )
@@ -482,9 +483,9 @@ class SettingsDialog(QDialog):
         output_button_layout = QHBoxLayout(output_buttons)
         output_button_layout.setContentsMargins(16, 10, 16, 14)
         output_button_layout.setSpacing(8)
-        self.change_output_dir_btn = self._make_button("更改目录…", self._on_change_output_dir)
-        self.restore_output_dir_btn = self._make_button("恢复默认", self._on_restore_output_dir)
-        self.open_output_dir_btn = self._make_button("打开目录", self._on_open_output_dir)
+        self.change_output_dir_btn = self._make_button(tr("更改目录…"), self._on_change_output_dir)
+        self.restore_output_dir_btn = self._make_button(tr("恢复默认"), self._on_restore_output_dir)
+        self.open_output_dir_btn = self._make_button(tr("打开目录"), self._on_open_output_dir)
         for btn in (self.change_output_dir_btn, self.restore_output_dir_btn, self.open_output_dir_btn):
             btn.setParent(output_buttons)
             output_button_layout.addWidget(btn)
@@ -494,9 +495,9 @@ class SettingsDialog(QDialog):
         layout.addWidget(output_card)
 
         # 界面与帮助
-        layout.addWidget(self._section_label("界面与帮助", content))
+        layout.addWidget(self._section_label(tr("界面与帮助"), content))
         misc_card = self._card(content)
-        self.help_btn = QPushButton("打开使用说明", misc_card)
+        self.help_btn = QPushButton(tr("打开使用说明"), misc_card)
         self.help_btn.setMinimumHeight(34)
         self.help_btn.setMinimumWidth(122)
         self.help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -504,12 +505,12 @@ class SettingsDialog(QDialog):
         self.help_btn.clicked.connect(self._on_help_clicked)
         self._setting_row(
             misc_card,
-            "使用说明",
-            "查看排版规则、配置模板与格式支持说明。",
+            tr("使用说明"),
+            tr("查看排版规则、配置模板与格式支持说明。"),
             self.help_btn,
             first=True,
         )
-        self.reset_layout_btn = QPushButton("重置界面布局", misc_card)
+        self.reset_layout_btn = QPushButton(tr("重置界面布局"), misc_card)
         self.reset_layout_btn.setMinimumHeight(34)
         self.reset_layout_btn.setMinimumWidth(122)
         self.reset_layout_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -517,8 +518,8 @@ class SettingsDialog(QDialog):
         self.reset_layout_btn.clicked.connect(self._on_reset_layout_clicked)
         self._setting_row(
             misc_card,
-            "界面布局",
-            "把左右分栏宽度恢复为默认比例。",
+            tr("界面布局"),
+            tr("把左右分栏宽度恢复为默认比例。"),
             self.reset_layout_btn,
         )
         layout.addWidget(misc_card)
@@ -576,14 +577,16 @@ class SettingsDialog(QDialog):
         self.preview_switch = ToggleSwitch(card)
         self.preview_switch.setObjectName("PreviewEnabledSwitch")
         self.preview_switch.setChecked(config_store.load_preview_enabled())
-        self.preview_switch.setToolTip("开启后文件列表每行显示「预览」按钮")
+        self.preview_switch.setToolTip(tr("开启后文件列表每行显示「预览」按钮"))
         self.preview_switch.toggled.connect(self._on_preview_toggled)
         self._setting_row(
             card,
-            "启用文档预览",
-            "开启后，文件列表每行显示「预览」按钮，右键菜单同步出现「预览文档…」："
-            "离线高保真查看 .docx（按纸张自动分页、字体回退、支持缩放）。"
-            "关闭后隐藏预览入口；修改立即生效并记住。",
+            tr("启用文档预览"),
+            tr(
+                "开启后，文件列表每行显示「预览」按钮，右键菜单同步出现「预览文档…」："
+                "离线高保真查看 .docx（按纸张自动分页、字体回退、支持缩放）。"
+                "关闭后隐藏预览入口；修改立即生效并记住。"
+            ),
             self.preview_switch,
             first=True,
         )
@@ -591,32 +594,36 @@ class SettingsDialog(QDialog):
         self.preview_browser_combo = WheelSafeComboBox(card)
         self.preview_browser_combo.setObjectName("PreviewBrowserCombo")
         self.preview_browser_combo.setMinimumWidth(240)
-        self.preview_browser_combo.setToolTip("选择打开预览页面的浏览器")
+        self.preview_browser_combo.setToolTip(tr("选择打开预览页面的浏览器"))
         self._populate_preview_browser_combo()
         self.preview_browser_combo.currentIndexChanged.connect(
             self._on_preview_browser_changed
         )
         self._setting_row(
             card,
-            "预览浏览器",
-            "自动检测本机已安装的浏览器（macOS / Windows 兼容）；"
-            "默认使用系统默认浏览器，也可固定用某个浏览器打开预览页。",
+            tr("预览浏览器"),
+            tr(
+                "自动检测本机已安装的浏览器（macOS / Windows 兼容）；"
+                "默认使用系统默认浏览器，也可固定用某个浏览器打开预览页。"
+            ),
             self.preview_browser_combo,
         )
 
         support = preview_support()
         detected = browser_store.detect_browsers()
         if support.supported:
-            status_text = f"可用（已检测到 {len(detected)} 个浏览器）" if detected else "可用"
+            status_text = tr("可用（已检测到 {} 个浏览器）").format(len(detected)) if detected else tr("可用")
         else:
-            status_text = f"不可用：{support.reason}"
+            status_text = tr("不可用：{}").format(support.reason)
         self.preview_support_chip = QLabel(status_text, card)
         self.preview_support_chip.setObjectName("SettingValueChip")
         self._setting_row(
             card,
-            "系统预览能力",
-            "预览页完全在本机离线渲染，不联网、不调用外部 Office 程序。"
-            "若系统缺少默认浏览器或预览资源，可把预览浏览器指定为已检测到的浏览器。",
+            tr("系统预览能力"),
+            tr(
+                "预览页完全在本机离线渲染，不联网、不调用外部 Office 程序。"
+                "若系统缺少默认浏览器或预览资源，可把预览浏览器指定为已检测到的浏览器。"
+            ),
             self.preview_support_chip,
         )
 
@@ -632,10 +639,10 @@ class SettingsDialog(QDialog):
         combo.clear()
         default_id = browser_store.default_browser_id()
         default_name = browser_store.browser_display_name(default_id)
-        if default_name and default_name != "系统默认浏览器":
-            default_label = f"系统默认浏览器（{default_name}）"
+        if default_name and default_name != tr("系统默认浏览器"):
+            default_label = tr("系统默认浏览器（{}）").format(default_name)
         else:
-            default_label = "系统默认浏览器"
+            default_label = tr("系统默认浏览器")
         combo.addItem(default_label, "default")
         for browser in browser_store.detect_browsers():
             combo.addItem(browser.name, browser.id)
@@ -650,20 +657,20 @@ class SettingsDialog(QDialog):
         app = QApplication.instance()
         if app is not None:
             i18n.apply_qt_language(app, normalized)
-        self._log(f"界面语言已切换为：{i18n.language_label(normalized)}。")
+        self._log(tr("界面语言已切换为：{}。").format(i18n.language_label(normalized)))
 
     def _on_preview_toggled(self, checked: bool) -> None:
         enabled = bool(checked)
         config_store.save_preview_enabled(enabled)
-        self._log(f"文档预览已{'开启' if enabled else '关闭'}。")
+        self._log(tr("文档预览已开启。") if enabled else tr("文档预览已关闭。"))
         if self._on_preview_change is not None:
             self._on_preview_change(enabled)
 
     def _on_preview_browser_changed(self, index: int) -> None:
         browser_id = str(self.preview_browser_combo.itemData(index) or "default")
         config_store.save_preview_browser(browser_id)
-        label = self.preview_browser_combo.itemText(index) or "系统默认浏览器"
-        self._log(f"预览浏览器已设置为：{label}。")
+        label = self.preview_browser_combo.itemText(index) or tr("系统默认浏览器")
+        self._log(tr("预览浏览器已设置为：{}。").format(label))
         if self._on_preview_browser_change is not None:
             self._on_preview_browser_change(browser_id)
 
@@ -692,20 +699,22 @@ class SettingsDialog(QDialog):
         top = QHBoxLayout()
         top.setSpacing(8)
         desc = QLabel(
-            "记录主题切换、检查更新、参数与模板设置等软件级操作；"
-            "「文档排版」的操作日志在主界面的「操作日志」中查看。",
+            tr(
+                "记录主题切换、检查更新、参数与模板设置等软件级操作；"
+                "「文档排版」的操作日志在主界面的「操作日志」中查看。"
+            ),
             card,
         )
         desc.setObjectName("SettingRowDesc")
         desc.setWordWrap(True)
         top.addWidget(desc, 1)
-        self.app_log_copy_btn = QPushButton("复制全部", card)
+        self.app_log_copy_btn = QPushButton(tr("复制全部"), card)
         self.app_log_copy_btn.setMinimumHeight(30)
         self.app_log_copy_btn.setMinimumWidth(84)
         self.app_log_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.app_log_copy_btn.clicked.connect(self._copy_app_log)
         top.addWidget(self.app_log_copy_btn)
-        self.app_log_clear_btn = QPushButton("清空", card)
+        self.app_log_clear_btn = QPushButton(tr("清空"), card)
         self.app_log_clear_btn.setMinimumHeight(30)
         self.app_log_clear_btn.setMinimumWidth(64)
         self.app_log_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -751,12 +760,12 @@ class SettingsDialog(QDialog):
     def _copy_app_log(self) -> None:
         text = app_log.text()
         QApplication.clipboard().setText(text)
-        self._flash_app_log_status(f"已复制 {len(text.splitlines()) if text else 0} 条日志")
+        self._flash_app_log_status(tr("已复制 {} 条日志").format(len(text.splitlines()) if text else 0))
 
     def _clear_app_log(self) -> None:
         app_log.clear()
         self._refresh_app_log_view()
-        self._flash_app_log_status("日志已清空")
+        self._flash_app_log_status(tr("日志已清空"))
 
     def _flash_app_log_status(self, text: str) -> None:
         self.app_log_status.setText(text)
@@ -791,7 +800,7 @@ class SettingsDialog(QDialog):
         right_box = QVBoxLayout()
         right_box.setContentsMargins(0, 0, 0, 0)
         right_box.setSpacing(6)
-        self.editor_title = QLabel("编辑模板", page)
+        self.editor_title = QLabel(tr("编辑模板"), page)
         self.editor_title.setObjectName("SectionTitle")
         self.editor_title.setContentsMargins(0, 2, 0, 0)
         right_box.addWidget(self.editor_title)
@@ -813,13 +822,13 @@ class SettingsDialog(QDialog):
         for btn in (self.save_as_btn, self.delete_btn):
             actions.addWidget(btn)
         actions.addStretch(1)
-        self.apply_btn = QPushButton("应用此模板", page)
+        self.apply_btn = QPushButton(tr("应用此模板"), page)
         self.apply_btn.setMinimumHeight(36)
         self.apply_btn.setMinimumWidth(116)
         self.apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.apply_btn.clicked.connect(self._on_apply)
         actions.addWidget(self.apply_btn)
-        self.save_btn = QPushButton("保存模板", page)
+        self.save_btn = QPushButton(tr("保存模板"), page)
         self.save_btn.setObjectName("PrimaryButton")
         self.save_btn.setMinimumHeight(38)
         self.save_btn.setMinimumWidth(116)
@@ -830,7 +839,7 @@ class SettingsDialog(QDialog):
         return page
 
     def _make_button(self, text: str, slot) -> QPushButton:
-        btn = QPushButton(text, self)
+        btn = QPushButton(tr(text), self)
         btn.setMinimumHeight(34)
         btn.setCursor(Qt.CursorShape.PointingHandCursor)
         btn.clicked.connect(slot)
@@ -859,7 +868,7 @@ class SettingsDialog(QDialog):
         self._setting_row(
             dir_card,
             "当前模板目录",
-            f"模板以 JSON 文件保存在该目录；默认为 <用户家目录>/.icewords/template（当前用户：{default_dir}）。",
+            tr("模板以 JSON 文件保存在该目录；默认为 <用户家目录>/.icewords/template（当前用户：{}）。").format(default_dir),
             None,
             first=True,
         )
@@ -886,7 +895,7 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(self._section_label("配置迁移", content))
         migrate_card = self._card(content)
-        self.migrate_btn = QPushButton("立即迁移", migrate_card)
+        self.migrate_btn = QPushButton(tr("立即迁移"), migrate_card)
         self.migrate_btn.setMinimumHeight(34)
         self.migrate_btn.setMinimumWidth(122)
         self.migrate_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -921,7 +930,7 @@ class SettingsDialog(QDialog):
         scroll.setWidget(content)
         page_layout.addWidget(scroll, 1)
 
-        title = QLabel("更新管理", content)
+        title = QLabel(tr("更新管理"), content)
         title.setObjectName("SettingsPageTitle")
         layout.addWidget(title)
 
@@ -939,7 +948,7 @@ class SettingsDialog(QDialog):
         self.auto_check_switch = ToggleSwitch(card)
         self.auto_check_switch.setObjectName("AutoCheckSwitch")
         self.auto_check_switch.setChecked(self.update_manager.auto_check)
-        self.auto_check_switch.setToolTip("启动 5 秒后及每小时检查一次更新")
+        self.auto_check_switch.setToolTip(tr("启动 5 秒后及每小时检查一次更新"))
         self.auto_check_switch.toggled.connect(self.update_manager.set_auto_check_enabled)
         self._setting_row(
             card,
@@ -951,7 +960,7 @@ class SettingsDialog(QDialog):
         self.auto_download_switch = ToggleSwitch(card)
         self.auto_download_switch.setObjectName("AutoDownloadSwitch")
         self.auto_download_switch.setChecked(self.update_manager.auto_download)
-        self.auto_download_switch.setToolTip("发现新版本后在后台下载，完成后提示安装")
+        self.auto_download_switch.setToolTip(tr("发现新版本后在后台下载，完成后提示安装"))
         self.auto_download_switch.toggled.connect(
             self.update_manager.set_auto_download_enabled
         )
@@ -975,7 +984,7 @@ class SettingsDialog(QDialog):
         check_row = self._setting_row(
             card,
             "检查更新",
-            f"当前版本 v{__version__}，尚未检查更新。",
+            tr("当前版本 v{}，尚未检查更新。").format(__version__),
             button_box,
         )
         self.update_status_label = check_row.findChild(QLabel, "SettingRowDesc")
@@ -1039,10 +1048,10 @@ class SettingsDialog(QDialog):
 
         raw = str(published_at or "").strip()
         if not raw:
-            return "未知日期"
+            return tr("未知日期")
         try:
             dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-            return f"{dt.year}年{dt.month}月{dt.day}日"
+            return tr("{}年{}月{}日").format(dt.year, dt.month, dt.day)
         except ValueError:
             return raw[:10]
 
@@ -1068,7 +1077,7 @@ class SettingsDialog(QDialog):
             new_badge = QLabel("NEW", header)
             new_badge.setObjectName("ReleaseNewBadge")
             header_layout.addWidget(new_badge)
-        date_label = QLabel(f"发布于 {self._format_release_date(release.published_at)}", header)
+        date_label = QLabel(tr("发布于 {}").format(self._format_release_date(release.published_at)), header)
         date_label.setObjectName("ReleaseDate")
         header_layout.addWidget(date_label)
         header_layout.addStretch(1)
@@ -1076,11 +1085,11 @@ class SettingsDialog(QDialog):
         toggle_btn.setObjectName("ReleaseToggleButton")
         toggle_btn.setFixedSize(28, 28)
         toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        toggle_btn.setToolTip("展开更新说明")
+        toggle_btn.setToolTip(tr("展开更新说明"))
         header_layout.addWidget(toggle_btn)
         outer.addWidget(header)
 
-        details = QLabel(release.notes or "暂无更新说明。", row)
+        details = QLabel(release.notes or tr("暂无更新说明。"), row)
         details.setObjectName("ReleaseNotes")
         details.setWordWrap(True)
         details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -1093,7 +1102,7 @@ class SettingsDialog(QDialog):
             state["expanded"] = not state["expanded"]
             details.setVisible(state["expanded"])
             toggle_btn.setText("⌃" if state["expanded"] else "⌄")
-            toggle_btn.setToolTip("收起更新说明" if state["expanded"] else "展开更新说明")
+            toggle_btn.setToolTip(tr("收起更新说明") if state["expanded"] else tr("展开更新说明"))
 
         toggle_btn.clicked.connect(toggle)
         row.release = release
@@ -1116,13 +1125,13 @@ class SettingsDialog(QDialog):
         self._release_rows = []
         manager = self.update_manager
         if manager.releases_loading and not manager.releases:
-            label = QLabel("正在加载更新日志…", card)
+            label = QLabel(tr("正在加载更新日志…"), card)
             label.setObjectName("UpdateStatusLabel")
             label.setContentsMargins(16, 14, 16, 14)
             layout.addWidget(label)
         elif manager.releases_error and not manager.releases:
             label = QLabel(
-                manager.releases_error + "可点击“在官网查看”浏览发布记录。", card
+                manager.releases_error + tr("可点击“在官网查看”浏览发布记录。"), card
             )
             label.setObjectName("UpdateStatusLabel")
             label.setProperty("state", "error")
@@ -1130,7 +1139,7 @@ class SettingsDialog(QDialog):
             label.setContentsMargins(16, 14, 16, 14)
             layout.addWidget(label)
         elif not manager.releases:
-            label = QLabel("暂无发布记录。", card)
+            label = QLabel(tr("暂无发布记录。"), card)
             label.setObjectName("UpdateStatusLabel")
             label.setContentsMargins(16, 14, 16, 14)
             layout.addWidget(label)
@@ -1155,7 +1164,7 @@ class SettingsDialog(QDialog):
             )
             self.load_more_releases_btn.setEnabled(not manager.releases_loading)
             self.load_more_releases_btn.setText(
-                "加载中…" if manager.releases_loading else "加载更多"
+                tr("加载中…") if manager.releases_loading else tr("加载更多")
             )
 
     def _ensure_updates_loaded(self) -> None:
@@ -1177,18 +1186,17 @@ class SettingsDialog(QDialog):
         manager = self.update_manager
         state = "info"
         if manager.installing:
-            text = "正在安装更新…"
+            text = tr("正在安装更新…")
         elif manager.downloading:
             received = manager.download_received
             total = manager.download_total
             if total > 0:
                 percent = min(100, int(received * 100 / total))
-                text = (
-                    f"正在下载更新包… {percent}%"
-                    f"（{received / 1048576:.1f} MB / {total / 1048576:.1f} MB）"
+                text = tr("正在下载更新包… {}%（{} MB / {} MB）").format(
+                    percent, f"{received / 1048576:.1f}", f"{total / 1048576:.1f}"
                 )
             else:
-                text = f"正在下载更新包… {received / 1048576:.1f} MB"
+                text = tr("正在下载更新包… {} MB").format(f"{received / 1048576:.1f}")
         elif manager.install_result is not None:
             text = manager.install_result.message
             state = "success" if manager.install_result.success else "error"
@@ -1196,22 +1204,22 @@ class SettingsDialog(QDialog):
             text = manager.last_error
             state = "error"
         elif manager.checking:
-            text = "正在检查更新…"
+            text = tr("正在检查更新…")
         elif manager.result is None:
-            text = f"当前版本 v{__version__}，尚未检查更新。"
+            text = tr("当前版本 v{}，尚未检查更新。").format(__version__)
         elif manager.result.status == "error":
             text = manager.result.message
             state = "error"
         elif manager.result.has_update:
             if manager.is_downloaded():
-                text = f"新版本 v{manager.result.latest_version} 已下载，可以安装。"
+                text = tr("新版本 v{} 已下载，可以安装。").format(manager.result.latest_version)
             else:
-                text = f"发现新版本 v{manager.result.latest_version}（当前 v{manager.result.current_version}）。"
+                text = tr("发现新版本 v{}（当前 v{}）。").format(manager.result.latest_version, manager.result.current_version)
             state = "success"
         else:
             text = (
                 manager.result.message
-                or f"当前已是最新版本（v{manager.result.current_version}）。"
+                or tr("当前已是最新版本（v{}）。").format(manager.result.current_version)
             )
         label.setText(text)
         if manager.result is not None and manager.result.has_update:
@@ -1225,16 +1233,16 @@ class SettingsDialog(QDialog):
 
         busy = manager.is_busy()
         self.check_update_btn.setEnabled(not busy)
-        self.check_update_btn.setText("检查中…" if manager.checking else "立即检查")
+        self.check_update_btn.setText(tr("检查中…") if manager.checking else tr("立即检查"))
         can_update = bool(manager.result and manager.result.has_update)
         installed = bool(manager.install_result and manager.install_result.success)
         self.update_now_btn.setEnabled(can_update and not busy and not installed)
         if manager.downloading:
-            self.update_now_btn.setText("下载中…")
+            self.update_now_btn.setText(tr("下载中…"))
         elif manager.installing:
-            self.update_now_btn.setText("安装中…")
+            self.update_now_btn.setText(tr("安装中…"))
         else:
-            self.update_now_btn.setText("更新")
+            self.update_now_btn.setText(tr("更新"))
 
         for switch, value in (
             (self.auto_check_switch, manager.auto_check),
@@ -1276,8 +1284,8 @@ class SettingsDialog(QDialog):
         if manager.is_downloaded():
             answer = QMessageBox.question(
                 self,
-                "安装更新",
-                f"新版本 v{latest} 已下载，是否立即安装？\n\n安装完成后软件将自动重新启动。",
+                tr("安装更新"),
+                tr("新版本 v{} 已下载，是否立即安装？\n\n安装完成后软件将自动重新启动。").format(latest),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -1287,17 +1295,19 @@ class SettingsDialog(QDialog):
         if result.asset is None:
             QMessageBox.information(
                 self,
-                "手动下载",
-                "当前发布版本暂未提供适用于当前系统的自动安装包。\n将打开发布页面，请手动下载安装。",
+                tr("手动下载"),
+                tr("当前发布版本暂未提供适用于当前系统的自动安装包。\n将打开发布页面，请手动下载安装。"),
             )
             self._open_url(result.release_url or updater.RELEASES_PAGE_URL)
             return
         answer = QMessageBox.question(
             self,
-            "确认更新",
-            f"发现新版本 v{latest}（当前 v{result.current_version}）。\n\n"
-            "是否立即下载并自动安装更新？\n下载完成后软件将自动完成安装并重新启动。\n\n"
-            "下载在后台进行，不影响继续使用软件。",
+            tr("确认更新"),
+            tr(
+                "发现新版本 v{}（当前 v{}）。\n\n"
+                "是否立即下载并自动安装更新？\n下载完成后软件将自动完成安装并重新启动。\n\n"
+                "下载在后台进行，不影响继续使用软件。"
+            ).format(latest, result.current_version),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
@@ -1357,7 +1367,7 @@ class SettingsDialog(QDialog):
         title_row.addWidget(self.about_version_chip)
         title_row.addStretch(1)
         text_box.addLayout(title_row)
-        subtitle_label = QLabel(SUBTITLE, header)
+        subtitle_label = QLabel(tr(SUBTITLE), header)
         subtitle_label.setObjectName("AboutSubtitle")
         subtitle_label.setWordWrap(True)
         text_box.addWidget(subtitle_label)
@@ -1382,7 +1392,7 @@ class SettingsDialog(QDialog):
             card_layout = QVBoxLayout(card)
             card_layout.setContentsMargins(14, 11, 14, 12)
             card_layout.setSpacing(4)
-            caption_label = QLabel(caption, card)
+            caption_label = QLabel(tr(caption), card)
             caption_label.setObjectName("AboutInfoCaption")
             card_layout.addWidget(caption_label)
             value_label = QLabel(value, card)
@@ -1422,7 +1432,7 @@ class SettingsDialog(QDialog):
         clipboard = QApplication.clipboard()
         if clipboard is not None:
             clipboard.setText(self.about_info_text())
-        self.copy_info_btn.setText("已复制")
+        self.copy_info_btn.setText(tr("已复制"))
         if self._copy_reset_timer is None:
             self._copy_reset_timer = QTimer(self)
             self._copy_reset_timer.setSingleShot(True)
@@ -1431,7 +1441,7 @@ class SettingsDialog(QDialog):
 
     def _reset_copy_button_text(self) -> None:
         if hasattr(self, "copy_info_btn"):
-            self.copy_info_btn.setText("复制版本信息")
+            self.copy_info_btn.setText(tr("复制版本信息"))
 
     def _open_url(self, url: str) -> None:
         QDesktopServices.openUrl(QUrl(url))
@@ -1546,11 +1556,11 @@ class SettingsDialog(QDialog):
         self.apply_btn.setEnabled(has_entry)
         self.delete_btn.setEnabled(has_entry)
         if entry:
-            self.editor_title.setText(f"编辑模板：{entry['name']}")
+            self.editor_title.setText(tr("编辑模板：{}").format(entry["name"]))
         elif not self._entries:
-            self.editor_title.setText("当前参数（尚未保存为模板）")
+            self.editor_title.setText(tr("当前参数（尚未保存为模板）"))
         else:
-            self.editor_title.setText("请选择左侧模板")
+            self.editor_title.setText(tr("请选择左侧模板"))
         if self._editor is None:
             return
         if entry:
@@ -1576,7 +1586,7 @@ class SettingsDialog(QDialog):
     def _refresh_current_theme_label(self) -> None:
         label = getattr(self, "current_theme_label", None)
         if label is not None:
-            label.setFullText(f"当前主题：{theme_display_name(current_theme_id())}")
+            label.setFullText(tr("当前主题：{}").format(theme_display_name(current_theme_id())))
 
     def _goto_appearance(self) -> None:
         for row in range(self.nav_list.count()):
@@ -1610,7 +1620,7 @@ class SettingsDialog(QDialog):
     def _refresh_output_path_label(self) -> None:
         current = config_store.resolved_output_dir()
         is_custom = config_store.load_output_dir_setting() is not None
-        suffix = "（自定义）" if is_custom else ""
+        suffix = tr("（自定义）") if is_custom else ""
         self.output_path_label.setFullText(f"{current}{suffix}")
         if hasattr(self, "restore_output_dir_btn"):
             self.restore_output_dir_btn.setEnabled(is_custom)
@@ -1619,19 +1629,19 @@ class SettingsDialog(QDialog):
         start_dir = config_store.resolved_output_dir()
         if not start_dir.is_dir():
             start_dir = start_dir.parent if start_dir.parent.is_dir() else Path.home()
-        selected = QFileDialog.getExistingDirectory(self, "选择输出目录", str(start_dir))
+        selected = QFileDialog.getExistingDirectory(self, tr("选择输出目录"), str(start_dir))
         if not selected:
             return
         config_store.save_output_dir_setting(selected)
         self._refresh_output_path_label()
-        self._log(f"输出目录已设置为：{config_store.resolved_output_dir()}")
+        self._log(tr("输出目录已设置为：{}").format(config_store.resolved_output_dir()))
         if self._on_output_dir_change is not None:
             self._on_output_dir_change()
 
     def _on_restore_output_dir(self) -> None:
         config_store.save_output_dir_setting(None)
         self._refresh_output_path_label()
-        self._log(f"输出目录已恢复默认：{config_store.resolved_output_dir()}")
+        self._log(tr("输出目录已恢复默认：{}").format(config_store.resolved_output_dir()))
         if self._on_output_dir_change is not None:
             self._on_output_dir_change()
 
@@ -1643,7 +1653,7 @@ class SettingsDialog(QDialog):
     # ------------------------------------------------------------------ template directory
     def _refresh_template_path_label(self) -> None:
         current = template_store.template_dir()
-        suffix = "" if template_store.is_default_template_dir() else "（自定义）"
+        suffix = "" if template_store.is_default_template_dir() else tr("（自定义）")
         self.template_path_label.setFullText(f"{current}{suffix}")
         if hasattr(self, "restore_dir_btn"):
             self.restore_dir_btn.setEnabled(not template_store.is_default_template_dir())
@@ -1651,10 +1661,12 @@ class SettingsDialog(QDialog):
     def _prompt_migrate_choice(self, new_dir, count: int) -> str:
         answer = QMessageBox.question(
             self,
-            "迁移现有模板",
-            f"当前目录中有 {count} 个模板。\n是否将它们迁移到新目录？\n\n"
-            f"新目录：{new_dir}\n\n"
-            "是：移动到新目录　否：仅切换目录　取消：放弃更改",
+            tr("迁移现有模板"),
+            tr(
+                "当前目录中有 {} 个模板。\n是否将它们迁移到新目录？\n\n"
+                "新目录：{}\n\n"
+                "是：移动到新目录　否：仅切换目录　取消：放弃更改"
+            ).format(count, new_dir),
             QMessageBox.StandardButton.Yes
             | QMessageBox.StandardButton.No
             | QMessageBox.StandardButton.Cancel,
@@ -1687,18 +1699,18 @@ class SettingsDialog(QDialog):
             template_store.set_template_dir(str(new_path))
         self._refresh_template_path_label()
         self._reload(select_name=None)
-        message = f"模板目录已切换为：{template_store.template_dir()}"
+        message = tr("模板目录已切换为：{}").format(template_store.template_dir())
         if moved:
-            message += f"（已迁移 {moved} 个模板）"
+            message += tr("（已迁移 {} 个模板）").format(moved)
         if skipped:
-            message += f"（跳过 {skipped} 个同名或无效模板）"
+            message += tr("（跳过 {} 个同名或无效模板）").format(skipped)
         self._log(message)
 
     def _on_change_template_dir(self) -> None:
         start_dir = template_store.template_dir()
         if not start_dir.is_dir():
             start_dir = template_store.default_template_dir()
-        selected = QFileDialog.getExistingDirectory(self, "选择模板目录", str(start_dir))
+        selected = QFileDialog.getExistingDirectory(self, tr("选择模板目录"), str(start_dir))
         if not selected:
             return
         self._switch_template_dir(selected)
@@ -1721,15 +1733,15 @@ class SettingsDialog(QDialog):
         if migrated_config or migrated_templates or migrated_home:
             parts = []
             if migrated_home:
-                parts.append("旧配置目录 1 个")
-            parts.append(f"旧版配置 {migrated_config} 份")
-            parts.append(f"模板 {migrated_templates} 个")
-            summary = "迁移完成：" + "，".join(parts) + "。"
+                parts.append(tr("旧配置目录 1 个"))
+            parts.append(tr("旧版配置 {} 份").format(migrated_config))
+            parts.append(tr("模板 {} 个").format(migrated_templates))
+            summary = tr("迁移完成：") + tr("，").join(parts) + tr("。")
             if details:
                 summary += "\n\n" + "\n".join(str(d) for d in details[:6])
             QMessageBox.information(self, "配置迁移", summary)
         else:
-            QMessageBox.information(self, "配置迁移", "未发现可迁移的旧版配置或旧模板。")
+            QMessageBox.information(self, tr("配置迁移"), tr("未发现可迁移的旧版配置或旧模板。"))
 
     def _on_open_dir(self) -> None:
         directory = template_store.template_dir()
@@ -1745,26 +1757,26 @@ class SettingsDialog(QDialog):
         try:
             path = template_store.save_template(name, self.editor.collect_config())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "保存失败", f"保存模板失败：{exc}")
+            QMessageBox.critical(self, tr("保存失败"), tr("保存模板失败：{}").format(exc))
             return
-        self._log(f"已更新配置模板：“{name}”（{path}）")
-        QMessageBox.information(self, "保存成功", f"已更新配置模板：“{name}”")
+        self._log(tr("已更新配置模板：“{}”（{}）").format(name, path))
+        QMessageBox.information(self, tr("保存成功"), tr("已更新配置模板：“{}”").format(name))
 
     def _on_save_as_new(self) -> None:
-        default_name = template_store.unique_template_name("我的模板")
-        text, ok = QInputDialog.getText(self, "另存为新模板", "模板名称：", text=default_name)
+        default_name = template_store.unique_template_name(tr("我的模板"))
+        text, ok = QInputDialog.getText(self, tr("另存为新模板"), tr("模板名称："), text=default_name)
         if not ok:
             return
         ok_name, message = template_store.validate_template_name(text)
         if not ok_name:
-            QMessageBox.warning(self, "名称无效", message)
+            QMessageBox.warning(self, tr("名称无效"), tr(message))
             return
         name = text.strip()
         if template_store.template_exists(name):
             answer = QMessageBox.question(
                 self,
-                "覆盖确认",
-                f"已存在名为“{name}”的模板，是否覆盖？",
+                tr("覆盖确认"),
+                tr("已存在名为“{}”的模板，是否覆盖？").format(name),
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             )
             if answer != QMessageBox.StandardButton.Yes:
@@ -1772,11 +1784,11 @@ class SettingsDialog(QDialog):
         try:
             path = template_store.save_template(name, self.editor.collect_config())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "保存失败", f"保存模板失败：{exc}")
+            QMessageBox.critical(self, tr("保存失败"), tr("保存模板失败：{}").format(exc))
             return
-        self._log(f"已保存配置模板：“{name}”（{path}）")
+        self._log(tr("已保存配置模板：“{}”（{}）").format(name, path))
         self._reload(select_name=name)
-        QMessageBox.information(self, "保存成功", f"已保存配置模板：“{name}”")
+        QMessageBox.information(self, tr("保存成功"), tr("已保存配置模板：“{}”").format(name))
 
     def _on_template_context_menu(self, pos) -> None:
         item = self.template_list.itemAt(pos)
@@ -1784,7 +1796,7 @@ class SettingsDialog(QDialog):
             return
         self.template_list.setCurrentItem(item)
         menu = RoundedMenu(self.template_list)
-        act_rename = menu.addAction("重命名…")
+        act_rename = menu.addAction(tr("重命名…"))
         chosen = menu.exec(self.template_list.viewport().mapToGlobal(pos))
         if chosen is act_rename:
             self._on_rename()
@@ -1803,9 +1815,9 @@ class SettingsDialog(QDialog):
         try:
             template_store.rename_template(old_name, new_name)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.warning(self, "重命名失败", str(exc))
+            QMessageBox.warning(self, tr("重命名失败"), tr(str(exc)))
             return
-        self._log(f"已将模板“{old_name}”重命名为“{new_name}”")
+        self._log(tr("已将模板“{}”重命名为“{}”").format(old_name, new_name))
         self._reload(select_name=new_name)
 
     def _on_delete(self) -> None:
@@ -1815,14 +1827,14 @@ class SettingsDialog(QDialog):
         name = entry["name"]
         answer = QMessageBox.question(
             self,
-            "删除确认",
-            f"确定删除模板“{name}”吗？",
+            tr("删除确认"),
+            tr("确定删除模板“{}”吗？").format(name),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
         template_store.delete_template(name)
-        self._log(f"已删除配置模板：“{name}”")
+        self._log(tr("已删除配置模板：“{}”").format(name))
         self._reload(select_name=None)
 
     def _on_apply(self) -> None:
@@ -1833,8 +1845,8 @@ class SettingsDialog(QDialog):
         try:
             template_store.save_template(name, self.editor.collect_config())
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "保存失败", f"保存模板失败：{exc}")
+            QMessageBox.critical(self, tr("保存失败"), tr("保存模板失败：{}").format(exc))
             return
         self._apply_callback(name)
-        self._log(f"已应用配置模板：“{name}”")
+        self._log(tr("已应用配置模板：“{}”").format(name))
         self.accept()

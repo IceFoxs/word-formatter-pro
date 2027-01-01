@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QWidget
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
+from ..i18n import tr
 from .theme_presets import (
     ALIASES as THEME_ALIASES,
     DEFAULT_DARK_ID,
@@ -1211,7 +1212,7 @@ def normalize_theme_mode(mode: str | None) -> str:
 
 def theme_display_name(theme: str | None) -> str:
     spec = theme_spec(theme)
-    return f'{spec.get("name", "")} {spec.get("name_en", "")}'.strip()
+    return tr(f'{spec.get("name", "")} {spec.get("name_en", "")}'.strip())
 
 
 def tokens_for(theme: str | None = "light") -> Dict[str, str]:

@@ -14,6 +14,8 @@ lookup callables.
 
 from __future__ import annotations
 
+from ..i18n import tr
+
 import ntpath
 import os
 import plistlib
@@ -407,9 +409,9 @@ def browser_display_name(browser_id: Optional[str]) -> str:
             for spec in _KNOWN_BROWSERS:
                 if spec.id == default_id:
                     return spec.name
-        return "系统默认浏览器"
+        return tr("系统默认浏览器")
     browser = find_browser(key)
-    return browser.name if browser is not None else "系统默认浏览器"
+    return browser.name if browser is not None else tr("系统默认浏览器")
 
 
 def launch_browser(browser: Browser, url: str) -> bool:

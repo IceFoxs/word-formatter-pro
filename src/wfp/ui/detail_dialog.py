@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..i18n import tr
 from .theme import current_theme_id, tokens_for
 from .widgets import FILE_STATUS_TEXT, ElidedLabel, _is_dark_theme, _status_accent
 
@@ -57,7 +58,7 @@ class StatusPill(QWidget):
 
     def sizeHint(self) -> QSize:  # noqa: N802
         fm = QFontMetrics(self._font)
-        text = FILE_STATUS_TEXT.get(self._status, self._status)
+        text = tr(FILE_STATUS_TEXT.get(self._status, self._status))
         return QSize(fm.horizontalAdvance(text) + 38, 26)
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802
@@ -66,7 +67,7 @@ class StatusPill(QWidget):
     def paintEvent(self, event) -> None:  # noqa: N802
         tokens = tokens_for(current_theme_id())
         accent = QColor(_status_accent(self._status, tokens))
-        text = FILE_STATUS_TEXT.get(self._status, self._status)
+        text = tr(FILE_STATUS_TEXT.get(self._status, self._status))
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -95,7 +96,7 @@ class StatusPill(QWidget):
 
 
 def _make_copy_button(value: str, parent: QWidget) -> QPushButton:
-    button = QPushButton("复制", parent)
+    button = QPushButton(tr("复制"), parent)
     button.setObjectName("GhostButton")
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -106,11 +107,11 @@ def _make_copy_button(value: str, parent: QWidget) -> QPushButton:
     timer.setInterval(1100)
 
     def _reset() -> None:
-        button.setText("复制")
+        button.setText(tr("复制"))
 
     def _copy() -> None:
         QGuiApplication.clipboard().setText(value)
-        button.setText("已复制")
+        button.setText(tr("已复制"))
         timer.start()
 
     timer.timeout.connect(_reset)
@@ -138,7 +139,7 @@ class FileDetailDialog(QDialog):
         self.setObjectName("FileDetailDialog")
         # 原生标题栏用与对话框内容相同的主题底色（surface），避免标题栏与内容出现色差
         self.setProperty("wfpTitlebarBg", "surface")
-        self.setWindowTitle("处理详情")
+        self.setWindowTitle(tr("处理详情"))
         self._path = path
         self._output = output
         self._on_reveal = on_reveal
@@ -151,7 +152,7 @@ class FileDetailDialog(QDialog):
         root.addLayout(self._build_header(name, status))
         root.addWidget(self._build_info_card(status, path, output, message))
 
-        section = QLabel("处理日志", self)
+        section = QLabel(tr("处理日志"), self)
         section.setObjectName("DetailSectionTitle")
         root.addWidget(section)
 
@@ -163,7 +164,7 @@ class FileDetailDialog(QDialog):
             self.detail_view.setPlainText(details)
         else:
             self.detail_view.setPlaceholderText(
-                _RUNNING_HINT if status == "running" else _PENDING_HINT
+                tr(_RUNNING_HINT) if status == "running" else tr(_PENDING_HINT)
             )
         root.addWidget(self.detail_view, 1)
 
@@ -179,7 +180,7 @@ class FileDetailDialog(QDialog):
         title_box.setSpacing(3)
         title = ElidedLabel(name, self)
         title.setObjectName("DetailTitle")
-        subtitle = QLabel(_STATUS_SUBTITLE.get(status, status), self)
+        subtitle = QLabel(tr(_STATUS_SUBTITLE.get(status, status)), self)
         subtitle.setObjectName("DetailSubtitle")
         title_box.addWidget(title)
         title_box.addWidget(subtitle)
@@ -195,11 +196,11 @@ class FileDetailDialog(QDialog):
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(9)
 
-        rows = [("原文档", path, "DetailPath", True)]
+        rows = [(tr("原文档"), path, "DetailPath", True)]
         if output:
-            rows.append(("输出文件", output, "DetailPath", True))
+            rows.append((tr("输出文件"), output, "DetailPath", True))
         if message:
-            rows.append(("说明", message, "DetailNote", False))
+            rows.append((tr("说明"), message, "DetailNote", False))
         for label, value, object_name, copyable in rows:
             layout.addLayout(self._info_row(card, label, value, object_name, copyable, status))
         return card
@@ -234,12 +235,12 @@ class FileDetailDialog(QDialog):
         row = QHBoxLayout()
         row.setSpacing(10)
 
-        reveal_btn = QPushButton("定位原文档", self)
+        reveal_btn = QPushButton(tr("定位原文档"), self)
         reveal_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         reveal_btn.clicked.connect(self._handle_reveal)
         row.addWidget(reveal_btn)
 
-        self.open_btn = QPushButton("打开输出文件", self)
+        self.open_btn = QPushButton(tr("打开输出文件"), self)
         self.open_btn.setObjectName("DetailPrimary")
         self.open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_btn.setEnabled(bool(output) and os.path.exists(output))
@@ -247,7 +248,7 @@ class FileDetailDialog(QDialog):
         row.addWidget(self.open_btn)
 
         row.addStretch(1)
-        close_btn = QPushButton("关闭", self)
+        close_btn = QPushButton(tr("关闭"), self)
         close_btn.setMinimumWidth(84)
         close_btn.setAutoDefault(False)
         close_btn.clicked.connect(self.accept)

@@ -32,6 +32,7 @@ from ..platform.browsers import (
     find_browser,
     launch_browser,
 )
+from ..i18n import tr
 from .theme import ASSETS_DIR
 
 PREVIEW_ASSETS_DIR = ASSETS_DIR / "preview"
@@ -90,18 +91,18 @@ def detect_preview_support() -> PreviewSupport:
     """Probe whether this machine can render + open the offline preview page."""
     for required in (PREVIEW_HTML_PATH, *(PREVIEW_ASSETS_DIR / n for n in _PREVIEW_JS)):
         if not required.is_file():
-            return PreviewSupport(False, "缺少预览渲染资源")
+            return PreviewSupport(False, tr("缺少预览渲染资源"))
     temp_root = Path(tempfile.gettempdir())
     if not temp_root.is_dir() or not os.access(temp_root, os.W_OK):
-        return PreviewSupport(False, "临时目录不可写，无法生成预览页")
+        return PreviewSupport(False, tr("临时目录不可写，无法生成预览页"))
     if not _has_default_browser() and not detect_browsers():
         if sys.platform == "darwin":
-            return PreviewSupport(False, "系统未找到文件打开程序")
+            return PreviewSupport(False, tr("系统未找到文件打开程序"))
         if sys.platform.startswith("win"):
-            return PreviewSupport(False, "系统未检测到默认浏览器，也未找到已安装的浏览器")
+            return PreviewSupport(False, tr("系统未检测到默认浏览器，也未找到已安装的浏览器"))
         if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
-            return PreviewSupport(False, "当前无图形桌面环境")
-        return PreviewSupport(False, "系统未检测到可用浏览器")
+            return PreviewSupport(False, tr("当前无图形桌面环境"))
+        return PreviewSupport(False, tr("系统未检测到可用浏览器"))
     return PreviewSupport(True)
 
 
@@ -137,14 +138,14 @@ def build_preview_html(path: str) -> str:
     """
     docx_path = Path(path)
     if not PREVIEW_HTML_PATH.is_file():
-        raise RuntimeError("缺少预览渲染资源（preview.html），请重新安装软件")
+        raise RuntimeError(tr("缺少预览渲染资源（preview.html），请重新安装软件"))
     template = PREVIEW_HTML_PATH.read_text(encoding="utf-8")
     name = docx_path.name
     encoded = base64.b64encode(docx_path.read_bytes()).decode("ascii")
     injected = (
         f'<script>window.__wfpDocxBase64 = "{encoded}"; '
         f"window.__wfpDocxName = {_js_string(name)}; "
-        f"document.title = {_js_string(name + ' - 文档预览')};</script>\n"
+        f"document.title = {_js_string(tr('{} - 文档预览').format(name))};</script>\n"
         + _BOOTSTRAP_SCRIPT
     )
     page = template.replace(
@@ -186,7 +187,7 @@ def open_docx_preview(path: str, browser_id: Optional[str] = None) -> Path:
     """
     support = preview_support()
     if not support.supported:
-        raise RuntimeError(support.reason or "当前系统不支持文档预览")
+        raise RuntimeError(tr(support.reason) if support.reason else tr("当前系统不支持文档预览"))
     page = write_preview_page(path)
     url = QUrl.fromLocalFile(str(page))
     # 加版本参数，避免浏览器复用旧 preview.html 的缓存
@@ -194,10 +195,10 @@ def open_docx_preview(path: str, browser_id: Optional[str] = None) -> Path:
     browser = find_browser(browser_id)
     if browser is not None:
         if not launch_browser(browser, url.toString()):
-            raise RuntimeError(f"无法使用 {browser.name} 打开预览页")
+            raise RuntimeError(tr("无法使用 {} 打开预览页").format(browser.name))
         return page
     if not QDesktopServices.openUrl(url):
-        raise RuntimeError("无法调用系统默认浏览器打开预览页")
+        raise RuntimeError(tr("无法调用系统默认浏览器打开预览页"))
     return page
 
 

@@ -20,9 +20,10 @@ from PyInstaller.utils.hooks import collect_data_files  # noqa: E402
 from wfp.version import APP_BINARY_BASENAME, APP_NAME, __version__  # noqa: E402
 
 ASSETS = SRC / "wfp" / "ui" / "assets"
+LOCALES = SRC / "wfp" / "locales"
 ICONS = ROOT / "packaging" / "icons"
 
-datas = [(str(ASSETS), "wfp/ui/assets")]
+datas = [(str(ASSETS), "wfp/ui/assets"), (str(LOCALES), "wfp/locales")]
 datas += collect_data_files("docx")
 datas.append((str(ROOT / "packaging" / "pyinstaller" / "docx_parts_marker.txt"), "docx/parts"))
 

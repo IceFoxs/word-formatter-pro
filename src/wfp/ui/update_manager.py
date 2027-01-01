@@ -13,6 +13,7 @@ import threading
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from ..i18n import tr
 from ..platform import config_store, updater
 from ..version import __version__
 
@@ -157,7 +158,7 @@ class UpdateManager(QObject):
                 result = updater.UpdateCheckResult(
                     status="error",
                     current_version=__version__,
-                    message=f"检查更新失败：{exc}",
+                    message=tr("检查更新失败：{}").format(exc),
                 )
             self._safe_emit(self._check_done, result)
 
@@ -173,7 +174,7 @@ class UpdateManager(QObject):
         if result.has_update:
             if self._notified_version != result.latest_version:
                 self._notified_version = result.latest_version
-                self._log(f"检测到新版本 v{result.latest_version}（当前 v{result.current_version}）。")
+                self._log(tr("检测到新版本 v{}（当前 v{}）。").format(result.latest_version, result.current_version))
             if (
                 self.auto_download
                 and result.asset is not None
@@ -235,7 +236,7 @@ class UpdateManager(QObject):
         self.downloaded_version = version
         self.download_received = self.downloaded_path.stat().st_size if self.downloaded_path.exists() else self.download_received
         self.download_total = self.download_total or self.download_received
-        self._log(f"新版本 v{version} 已下载，可在“设置 → 更新管理”中安装。")
+        self._log(tr("新版本 v{} 已下载，可在“设置 → 更新管理”中安装。").format(version))
         self.state_changed.emit()
         if self._auto_install_after_download:
             self._auto_install_after_download = False
@@ -244,7 +245,7 @@ class UpdateManager(QObject):
     def _on_download_failed(self, message: str) -> None:
         self.downloading = False
         self._auto_install_after_download = False
-        self.last_error = message or "下载失败，请重试。"
+        self.last_error = message or tr("下载失败，请重试。")
         self.state_changed.emit()
 
     # ------------------------------------------------------------------ installing
@@ -252,7 +253,7 @@ class UpdateManager(QObject):
         if self.is_busy():
             return
         if not self.is_downloaded() or self.downloaded_path is None:
-            self.last_error = "更新包尚未下载完成。"
+            self.last_error = tr("更新包尚未下载完成。")
             self.state_changed.emit()
             return
         installer_path = self.downloaded_path
@@ -265,7 +266,7 @@ class UpdateManager(QObject):
             try:
                 result = updater.install_update(installer_path)
             except Exception as exc:  # noqa: BLE001
-                result = updater.UpdateInstallResult(False, f"安装失败：{exc}")
+                result = updater.UpdateInstallResult(False, tr("安装失败：{}").format(exc))
             self._safe_emit(self._install_done, result)
 
         threading.Thread(target=worker, name="wfp-update-install", daemon=True).start()
@@ -300,7 +301,7 @@ class UpdateManager(QObject):
             try:
                 items = updater.fetch_releases(page=page, per_page=RELEASES_PAGE_SIZE)
             except Exception:  # noqa: BLE001
-                self._safe_emit(self._releases_failed, "无法获取更新日志，请检查网络后重试。")
+                self._safe_emit(self._releases_failed, tr("无法获取更新日志，请检查网络后重试。"))
                 return
             self._safe_emit(self._releases_done, (page, tuple(items)))
 
