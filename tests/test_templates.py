@@ -52,7 +52,7 @@ def qapp():
 
 @pytest.fixture
 def tpl_dir(tmp_path, monkeypatch):
-    directory = tmp_path / "hs-words" / "template"
+    directory = tmp_path / ".icewords" / "template"
     monkeypatch.setattr(template_store, "template_dir", lambda: directory)
     return directory
 
@@ -60,12 +60,51 @@ def tpl_dir(tmp_path, monkeypatch):
 class TestConfigLocations:
     def test_default_paths_under_user_home(self):
         home = config_store.app_home_dir()
-        assert home == config_store.user_home_dir() / "hs-words"
+        assert home == config_store.user_home_dir() / ".icewords"
         assert config_store.user_config_dir() == home
         assert config_store.user_config_path() == home / "config.json"
         assert template_store.template_dir() == home / "template"
         assert config_store.default_output_dir() == config_store.user_downloads_dir()
         assert config_store.ui_prefs_path() == home / "ui.json"
+
+    def test_legacy_home_migrates_files_without_overwriting(self, tmp_path, monkeypatch):
+        old = tmp_path / "hs-words"
+        new = tmp_path / ".icewords"
+        (old / "template").mkdir(parents=True)
+        (old / "config.json").write_text('{"a": 1}', encoding="utf-8")
+        (old / "ui.json").write_text('{"theme": "dark_slate"}', encoding="utf-8")
+        (old / "template" / "默认.json").write_text("{}", encoding="utf-8")
+        (new / "template").mkdir(parents=True)
+        (new / "config.json").write_text('{"keep": true}', encoding="utf-8")
+        monkeypatch.setattr(config_store, "app_home_dir", lambda: new)
+
+        assert config_store.legacy_app_home_dir() == old
+        assert config_store.migrate_legacy_app_home() is True
+        assert json.loads((new / "config.json").read_text(encoding="utf-8")) == {"keep": True}
+        assert json.loads((new / "ui.json").read_text(encoding="utf-8")) == {"theme": "dark_slate"}
+        assert (new / "template" / "默认.json").is_file()
+        # 旧目录保持原样，重复迁移不再复制
+        assert (old / "config.json").is_file()
+        assert config_store.migrate_legacy_app_home() is False
+
+    def test_migrate_legacy_configuration_reports_home_migration(self, tmp_path, monkeypatch):
+        old = tmp_path / "hs-words"
+        new = tmp_path / ".icewords"
+        old.mkdir()
+        (old / "ui.json").write_text("{\"theme\": \"light_snow\"}", encoding="utf-8")
+        monkeypatch.setattr(config_store, "app_home_dir", lambda: new)
+        monkeypatch.setattr(config_store, "ui_prefs_path", lambda: new / "ui.json")
+        monkeypatch.setattr(config_store, "user_config_path", lambda: new / "config.json")
+        monkeypatch.setattr(config_store, "legacy_platform_config_path", lambda: tmp_path / "none.json")
+        monkeypatch.setattr(template_store, "template_dir", lambda: new / "template")
+
+        report = template_store.migrate_legacy_configuration()
+        assert report["home_migrated"] is True
+        assert any("迁移" in str(d) for d in report["details"])
+        assert (new / "ui.json").is_file()
+        # 第二次调用已无可迁移内容
+        report2 = template_store.migrate_legacy_configuration()
+        assert report2["home_migrated"] is False
 
     def test_downloads_dir_detection(self, monkeypatch, tmp_path):
         import sys
@@ -99,8 +138,8 @@ class TestConfigLocations:
 
     def test_app_home_follows_home_env(self, monkeypatch, tmp_path):
         monkeypatch.setattr(config_store, "_home_from_env", lambda environ, is_windows: tmp_path)
-        assert config_store.app_home_dir() == tmp_path / "hs-words"
-        assert config_store.user_config_path() == tmp_path / "hs-words" / "config.json"
+        assert config_store.app_home_dir() == tmp_path / ".icewords"
+        assert config_store.user_config_path() == tmp_path / ".icewords" / "config.json"
 
     def test_settings_dialog_misc_callbacks(self, qapp, tpl_dir):
         events = []
@@ -435,7 +474,7 @@ class TestSettingsLayout:
 
 class TestOutputDirectorySetting:
     def test_output_dir_setting_persists_and_restores(self, qapp, tpl_dir, tmp_path, monkeypatch):
-        hs_dir = tmp_path / "hs-words"
+        hs_dir = tmp_path / ".icewords"
         monkeypatch.setattr(config_store, "app_home_dir", lambda: hs_dir)
         monkeypatch.setattr(config_store, "ui_prefs_path", lambda: hs_dir / "ui.json")
         downloads = tmp_path / "Downloads"
@@ -481,7 +520,7 @@ class TestPreviewSettings:
     def _prepare(self, tmp_path, monkeypatch):
         from wfp.platform import browsers as browser_module
 
-        hs_dir = tmp_path / "hs-words"
+        hs_dir = tmp_path / ".icewords"
         monkeypatch.setattr(config_store, "app_home_dir", lambda: hs_dir)
         monkeypatch.setattr(config_store, "ui_prefs_path", lambda: hs_dir / "ui.json")
         detected = [

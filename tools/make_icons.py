@@ -192,6 +192,12 @@ NAV_ICON_SVGS = {
   <path d="M17.8 9.2L14.5 12l3.3 2.8"/>
 </svg>
 """,
+    # 顶栏侧边栏开关（面板图标，与 WorkBuddy 风格一致）
+    "sidebar_toggle.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="3.5" y="4.5" width="17" height="15" rx="3.4"/>
+  <path d="M9.2 4.5v15"/>
+</svg>
+""",
     "nav_expand.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
   <rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/>
   <path d="M9.5 4.5v15"/>

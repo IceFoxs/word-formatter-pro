@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Optional, Tuple
@@ -21,7 +22,8 @@ from ..version import APP_ID
 CONFIG_FILENAME = "config.json"
 UI_PREFS_FILENAME = "ui.json"
 LEGACY_CONFIG_FILENAME = "default_config.json"
-APP_HOME_DIR_NAME = "hs-words"
+APP_HOME_DIR_NAME = ".icewords"
+LEGACY_APP_HOME_DIR_NAME = "hs-words"
 TEMPLATE_DIR_NAME = "template"
 
 
@@ -53,8 +55,56 @@ def user_home_dir() -> Path:
 
 
 def app_home_dir() -> Path:
-    """Fixed configuration home under the user's home directory (<home>/hs-words)."""
+    """Fixed configuration home under the user's home directory (<home>/.icewords)."""
     return user_home_dir() / APP_HOME_DIR_NAME
+
+
+def legacy_app_home_dir() -> Path:
+    """Previous configuration home (``hs-words`` next to the current app home)."""
+    return app_home_dir().parent / LEGACY_APP_HOME_DIR_NAME
+
+
+def migrate_legacy_app_home() -> bool:
+    """Copy config / ui prefs / templates from ``hs-words`` to ``.icewords`` once.
+
+    Copies file by file without overwriting anything that already exists and
+    leaves the old directory untouched. Returns True when at least one file was
+    copied.
+    """
+    dest = app_home_dir()
+    source = legacy_app_home_dir()
+    try:
+        if not source.is_dir() or source.resolve() == dest.resolve():
+            return False
+    except OSError:
+        return False
+    migrated = False
+    try:
+        for item in source.iterdir():
+            if item.is_file():
+                target = dest / item.name
+                if target.exists():
+                    continue
+                try:
+                    dest.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(item, target)
+                    migrated = True
+                except OSError:
+                    continue
+            elif item.is_dir() and item.name == TEMPLATE_DIR_NAME:
+                for tpl in item.glob("*.json"):
+                    target = dest / TEMPLATE_DIR_NAME / tpl.name
+                    if target.exists():
+                        continue
+                    try:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(tpl, target)
+                        migrated = True
+                    except OSError:
+                        continue
+    except OSError:
+        return migrated
+    return migrated
 
 
 def user_config_dir() -> Path:

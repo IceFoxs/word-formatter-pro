@@ -179,7 +179,7 @@ class MainWindow(QMainWindow):
         workspace_layout.setContentsMargins(13, 12, 13, 13)
         workspace_layout.setSpacing(16)
 
-        self.nav_sidebar = NavSidebar(workspace)
+        self.nav_sidebar = NavSidebar(workspace, toggle_button=self.sidebar_toggle_btn)
         workspace_layout.addWidget(self.nav_sidebar)
 
         self.page_stack = QStackedWidget(workspace)
@@ -259,6 +259,16 @@ class MainWindow(QMainWindow):
             self.window_controls.close_btn.clicked.connect(self.close)
             self.window_controls.min_btn.clicked.connect(self.showMinimized)
             self.window_controls.max_btn.clicked.connect(self._toggle_maximized)
+
+        # 侧边栏开关注销原先侧栏内部顶部的按钮，改放在顶栏最左侧（Logo 左侧）
+        self.sidebar_toggle_btn = QPushButton(bar)
+        self.sidebar_toggle_btn.setObjectName("IconButton")
+        self.sidebar_toggle_btn.setFixedSize(32, 32)
+        self.sidebar_toggle_btn.setIconSize(QSize(20, 20))
+        self.sidebar_toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.sidebar_toggle_btn.setToolTip("收起侧边栏")
+        self.sidebar_toggle_btn.setAccessibleName("收起侧边栏")
+        layout.addWidget(self.sidebar_toggle_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         icon_label = QLabel(bar)
         icon_label.setObjectName("AppLogo")

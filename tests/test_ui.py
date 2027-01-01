@@ -47,12 +47,12 @@ def qapp():
 
 @pytest.fixture(scope="module")
 def ui_home(tmp_path_factory):
-    """共享的用户数据目录（hs-words）。
+    """共享的用户数据目录（.icewords）。
 
     主窗口整个模块只构造一次（构造约 0.5s/次 × 60+ 用例太慢），
     用例之间靠 ``_reset_shared_window`` 重置状态来隔离。
     """
-    hs_dir = tmp_path_factory.mktemp("hs-words")
+    hs_dir = tmp_path_factory.mktemp(".icewords")
     mp = pytest.MonkeyPatch()
     mp.setattr(config_store_module, "user_config_path", lambda: hs_dir / "config.json")
     mp.setattr(config_store_module, "ui_prefs_path", lambda: hs_dir / "ui.json")
@@ -1373,6 +1373,23 @@ class TestNavSidebar:
         assert window.splitter.parentWidget() is window.body
         assert window.splitter.count() == 2
 
+    def test_sidebar_toggle_uses_panel_icon_in_top_bar(self, window):
+        from wfp.ui.theme import ASSETS_DIR
+
+        asset = ASSETS_DIR / "sidebar_toggle.svg"
+        assert asset.is_file()
+        svg = asset.read_text(encoding="utf-8")
+        assert "<rect" in svg and "M9.2 4.5v15" in svg
+        btn = window.sidebar_toggle_btn
+        assert btn.parentWidget() is window.top_bar
+        assert btn.objectName() == "IconButton"
+        assert btn.width() == 32 and btn.height() == 32
+        assert not btn.icon().isNull()
+        layout = window.top_bar.layout()
+        # 顶栏从左到右：侧边栏开关、主题、设置（Windows 无原生标题栏时同样成立）
+        assert layout.indexOf(btn) < layout.indexOf(window.theme_btn)
+        assert layout.indexOf(window.theme_btn) < layout.indexOf(window.settings_btn)
+
     def test_sidebar_collapse_and_expand(self, window, qapp):
         from wfp.ui.nav_sidebar import NAV_COLLAPSED_WIDTH, NAV_EXPANDED_WIDTH
 
@@ -1380,6 +1397,10 @@ class TestNavSidebar:
         qapp.processEvents()
         assert window.nav_sidebar.collapsed is False
         assert window.nav_sidebar.width() == NAV_EXPANDED_WIDTH
+        assert window.nav_sidebar.toggle_btn is window.sidebar_toggle_btn
+        # 开关已从侧栏内部挪到顶栏图标区（兼容 Windows 无原生标题栏布局）
+        assert window.sidebar_toggle_btn.parentWidget() is window.top_bar
+        assert window.sidebar_toggle_btn.parentWidget() is not window.nav_sidebar
         assert window.nav_sidebar.toggle_btn.toolTip() == "收起侧边栏"
         button = window.nav_sidebar.item_button("layout")
         assert button.text() == "智能排版"
@@ -1576,8 +1597,21 @@ class TestBubbleTooltip:
             assert bubble._arrow_up is True
             anchor_global = btn.mapToGlobal(QPoint(0, 0))
             assert bubble.x() >= 0 and bubble.y() > anchor_global.y() + btn.height()
-            # 箭头尖端 x 落在按钮水平范围内（居中）
-            assert anchor_global.x() <= bubble.x() + bubble._arrow_cx <= anchor_global.x() + btn.width()
+            # 箭头尖端 x 落在按钮水平范围内（居中）；按钮贴近屏幕边缘时气泡会贴边收拢
+            arrow_x = bubble.x() + bubble._arrow_cx
+            screen = window.screen()
+            avail = screen.availableGeometry() if screen is not None else None
+            at_edge = (
+                avail is not None
+                and (
+                    bubble.x() <= avail.left() + 4
+                    or bubble.x() + bubble.width() >= avail.right() - 4
+                )
+            )
+            if at_edge:
+                assert 0 <= bubble._arrow_cx <= bubble.width()
+            else:
+                assert anchor_global.x() <= arrow_x <= anchor_global.x() + btn.width()
 
             # 颜色跟随当前主题（浅色主题气泡 = 该主题墨色派生）
             from wfp.ui.theme import current_theme_id, tokens_for

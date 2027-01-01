@@ -105,7 +105,12 @@ class NavSidebar(QFrame):
     collapsedChanged = Signal(bool)
     settingsRequested = Signal()
 
-    def __init__(self, parent: Optional[QWidget] = None):
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        toggle_button: Optional[QPushButton] = None,
+    ):
         super().__init__(parent)
         self.setObjectName("NavSidebar")
         self._collapsed = False
@@ -115,13 +120,19 @@ class NavSidebar(QFrame):
         outer.setContentsMargins(10, 10, 10, 12)
         outer.setSpacing(6)
 
-        self.toggle_btn = QPushButton(self)
-        self.toggle_btn.setObjectName("IconButton")
-        self.toggle_btn.setFixedSize(36, 36)
-        self.toggle_btn.setIconSize(QSize(_TOGGLE_ICON_SIZE, _TOGGLE_ICON_SIZE))
+        # 侧边栏开关默认置于主窗口顶栏（由 MainWindow 传入），未传入时保留内置按钮
+        if toggle_button is None:
+            self.toggle_btn = QPushButton(self)
+            self.toggle_btn.setObjectName("IconButton")
+            self.toggle_btn.setFixedSize(36, 36)
+            self.toggle_btn.setIconSize(QSize(_TOGGLE_ICON_SIZE, _TOGGLE_ICON_SIZE))
+            outer.addWidget(self.toggle_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            self.toggle_btn = toggle_button
+            self.toggle_btn.setObjectName("IconButton")
+            self.toggle_btn.setIconSize(QSize(_TOGGLE_ICON_SIZE, _TOGGLE_ICON_SIZE))
         self.toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.toggle_btn.clicked.connect(self.toggle_collapsed)
-        outer.addWidget(self.toggle_btn, 0, Qt.AlignmentFlag.AlignLeft)
 
         self._item_layout = QVBoxLayout()
         self._item_layout.setContentsMargins(0, 0, 0, 0)
@@ -226,7 +237,7 @@ class NavSidebar(QFrame):
         target = normalize_theme_id(theme or _app_theme_id())
         tokens = tokens_for(target)
         ratio = float(self.toggle_btn.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
-        name = "nav_expand.svg" if self._collapsed else "nav_collapse.svg"
+        name = "sidebar_toggle.svg"
         icon = QIcon()
         normal = render_svg_pixmap(
             name, _TOGGLE_ICON_SIZE, _TOGGLE_ICON_SIZE, ratio, tokens["text_label"]

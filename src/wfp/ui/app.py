@@ -62,6 +62,8 @@ def create_app(argv: Optional[Sequence[str]] = None) -> QApplication:
     font.setPixelSize(13)
     app.setFont(font)
     app.setWindowIcon(QIcon(asset_path("app_icon.png")))
+    # 旧版配置目录 ~/hs-words 首次启动时复制到 ~/.icewords（不覆盖、不改旧目录）
+    config_store.migrate_legacy_app_home()
     apply_theme(app, config_store.load_theme_id())
     install_bubble_tooltips(app)
     return app

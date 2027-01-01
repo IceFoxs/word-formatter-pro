@@ -825,7 +825,7 @@ class SettingsDialog(QDialog):
         self._setting_row(
             dir_card,
             "当前模板目录",
-            f"模板以 JSON 文件保存在该目录；默认为 <用户家目录>/hs-words/template（当前用户：{default_dir}）。",
+            f"模板以 JSON 文件保存在该目录；默认为 <用户家目录>/.icewords/template（当前用户：{default_dir}）。",
             None,
             first=True,
         )
@@ -860,7 +860,7 @@ class SettingsDialog(QDialog):
         self._setting_row(
             migrate_card,
             "迁移旧版配置",
-            "从旧版存储位置迁移主配置与旧模板到当前目录（不覆盖已有文件）。",
+            "从旧版存储位置（含旧的 hs-words 配置目录）迁移主配置、界面设置与旧模板到当前目录（不覆盖已有文件）。",
             self.migrate_btn,
             first=True,
         )
@@ -1664,15 +1664,21 @@ class SettingsDialog(QDialog):
         report = template_store.migrate_legacy_configuration()
         self._refresh_template_path_label()
         self._reload(select_name=None)
-        if report.get("config_migrated") and self._on_reload_config is not None:
+        if (report.get("config_migrated") or report.get("home_migrated")) and self._on_reload_config is not None:
             self._on_reload_config()
         details = report.get("details") or []
         for line in details:
             self._log(str(line))
         migrated_config = 1 if report.get("config_migrated") else 0
+        migrated_home = 1 if report.get("home_migrated") else 0
         migrated_templates = int(report.get("templates_migrated") or 0)
-        if migrated_config or migrated_templates:
-            summary = f"迁移完成：旧版配置 {migrated_config} 份，模板 {migrated_templates} 个。"
+        if migrated_config or migrated_templates or migrated_home:
+            parts = []
+            if migrated_home:
+                parts.append("旧配置目录 1 个")
+            parts.append(f"旧版配置 {migrated_config} 份")
+            parts.append(f"模板 {migrated_templates} 个")
+            summary = "迁移完成：" + "，".join(parts) + "。"
             if details:
                 summary += "\n\n" + "\n".join(str(d) for d in details[:6])
             QMessageBox.information(self, "配置迁移", summary)

@@ -1,7 +1,7 @@
 r"""Formatting templates stored as individual JSON files.
 
-Location: ${user.home}/hs-words/template/<name>.json
-(e.g. macOS /Users/<name>/hs-words/template, Windows C:\Users\<name>\hs-words\template).
+Location: ${user.home}/.icewords/template/<name>.json
+(e.g. macOS /Users/<name>/.icewords/template, Windows C:\Users\<name>\.icewords\template).
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def default_template_dir() -> Path:
 
 
 def template_dir() -> Path:
-    """Current template directory (custom setting, else <home>/hs-words/template)."""
+    """Current template directory (custom setting, else <home>/.icewords/template)."""
     custom = config_store.load_template_dir_setting()
     if custom:
         return Path(custom).expanduser()
@@ -219,20 +219,28 @@ def migrate_templates(source_dir: Path, destination_dir: Path, move: bool = Fals
 
 
 def migrate_legacy_configuration() -> Dict[str, object]:
-    """Migrate configuration from the previous storage locations into ~/hs-words.
+    """Migrate configuration from the previous storage locations into ~/.icewords.
 
     Sources:
-      * legacy platformdirs config.json  -> <home>/hs-words/config.json (if absent)
+      * previous ~/hs-words directory (config.json / ui.json / template/*.json)
+      * legacy platformdirs config.json  -> <home>/.icewords/config.json (if absent)
       * legacy platformdirs templates.json -> current template directory (per entry)
       * templates in the default template directory when a custom one is active
     Existing files are never overwritten.
     """
     report: Dict[str, object] = {
+        "home_migrated": False,
         "config_migrated": False,
         "templates_migrated": 0,
         "details": [],
     }
     details = report["details"]
+
+    # 旧版配置目录 ~/hs-words -> ~/.icewords（逐文件复制，不覆盖已有文件）
+    legacy_home = config_store.legacy_app_home_dir()
+    if config_store.migrate_legacy_app_home():
+        report["home_migrated"] = True
+        details.append(f"已从旧配置目录迁移: {legacy_home} → {config_store.app_home_dir()}")
 
     legacy_config = config_store.legacy_platform_config_path()
     new_config = config_store.user_config_path()
