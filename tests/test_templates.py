@@ -108,22 +108,21 @@ class TestConfigLocations:
             current_config_provider=lambda: dict(DEFAULT_CONFIG),
             apply_callback=lambda name: None,
             log_callback=lambda message: None,
-            on_theme_change=lambda mode: events.append(("theme", mode)),
+            on_theme_change=lambda theme_id: events.append(("theme", theme_id)),
             current_theme_provider=lambda: "dark",
             on_show_help=lambda parent: events.append(("help", parent)),
             on_reset_layout=lambda: events.append(("reset", None)),
         )
         dialog.show()
-        assert dialog.theme_combo.currentData() == "dark"
+        assert dialog.theme_gallery.current_theme() == "dark_ink"
         assert dialog.help_btn.isEnabled() and dialog.reset_layout_btn.isEnabled()
         dialog.help_btn.click()
         dialog.reset_layout_btn.click()
-        events.append(("theme-init", dialog.theme_combo.currentData()))
         assert ("help", dialog) in events
         assert ("reset", None) in events
-        # 主题切换回调需在构造后触发
-        dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("light"))
-        assert ("theme", "light") in events
+        # 在外观页点击主题卡片触发回调（传入具体主题 id）
+        dialog.theme_gallery.button("light_lilac").click()
+        assert ("theme", "light_lilac") in events
         dialog.close()
 
 
@@ -332,9 +331,9 @@ class TestSettingsLayout:
         )
         dialog.show()
         labels = _nav_labels(dialog)
-        assert labels == ["常规", "配置模板", "模板与迁移", "更新管理", "关于"]
+        assert labels == ["常规", "外观", "配置模板", "模板与迁移", "更新管理", "软件日志", "关于"]
         assert dialog.stack.currentIndex() == 0
-        for label, index in (("配置模板", 1), ("模板与迁移", 2), ("更新管理", 3), ("关于", 4)):
+        for label, index in (("外观", 1), ("配置模板", 2), ("模板与迁移", 3), ("更新管理", 4), ("软件日志", 5), ("关于", 6)):
             dialog.nav_list.setCurrentRow(_nav_row(dialog, label))
             assert dialog.stack.currentIndex() == index
         assert dialog.nav_list.width() > 150
@@ -401,11 +400,11 @@ class TestSettingsLayout:
         dialog.show()
         dialog.search_edit.setText("迁移")
         assert _nav_labels(dialog, visible_only=True) == ["模板与迁移"]
-        assert dialog.stack.currentIndex() == 2
+        assert dialog.stack.currentIndex() == 3
 
         dialog.search_edit.setText("主题")
-        assert _nav_labels(dialog, visible_only=True) == ["常规"]
-        assert dialog.stack.currentIndex() == 0
+        assert _nav_labels(dialog, visible_only=True) == ["外观"]
+        assert dialog.stack.currentIndex() == 1
 
         dialog.search_edit.setText("输出")
         assert _nav_labels(dialog, visible_only=True) == ["常规"]
@@ -415,7 +414,7 @@ class TestSettingsLayout:
 
         dialog.search_edit.setText("")
         assert _nav_labels(dialog, visible_only=True) == [
-            "常规", "配置模板", "模板与迁移", "更新管理", "关于",
+            "常规", "外观", "配置模板", "模板与迁移", "更新管理", "软件日志", "关于",
         ]
         dialog.close()
 
@@ -473,7 +472,7 @@ class TestAboutPage:
         dialog.show()
         dialog.search_edit.setText("版本")
         assert _nav_labels(dialog, visible_only=True) == ["关于"]
-        assert dialog.stack.currentIndex() == 4
+        assert dialog.stack.currentIndex() == 6
 
         assert dialog.about_version_chip.text() == f"v{version.__version__}"
         assert dialog.about_info_labels["版本"].text() == f"v{version.__version__}"
@@ -523,8 +522,8 @@ class TestUpdateManagementUI:
 
     def _open_updates_page(self, dialog):
         dialog.show()
-        dialog.nav_list.setCurrentRow(3)
-        assert dialog.stack.currentIndex() == 3
+        dialog.nav_list.setCurrentRow(_nav_row(dialog, "更新管理"))
+        assert dialog.stack.currentIndex() == dialog._page_indices["updates"]
 
     def test_page_layout_switches_and_nav_search(self, qapp, tpl_dir, monkeypatch):
         from wfp.platform import updater

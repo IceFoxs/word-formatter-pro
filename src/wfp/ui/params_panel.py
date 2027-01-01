@@ -43,7 +43,7 @@ from .help_text import (
     TABLE_HELP,
     TITLE_HELP,
 )
-from .theme import normalize_theme_mode, render_svg_pixmap, tokens_for
+from .theme import normalize_theme_id, render_svg_pixmap, tokens_for
 from .widgets import (
     CardFrame,
     CollapsibleSection,
@@ -591,7 +591,7 @@ class ParamsPanel(QWidget):
         tooltip = "全部折叠" if all_expanded else "全部展开"
         button.setToolTip(tooltip)
         button.setAccessibleDescription(tooltip)
-        tokens = tokens_for(self._current_theme_mode())
+        tokens = tokens_for(self._current_theme_id())
         ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
         icon = QIcon()
         normal = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["text_label"])
@@ -601,9 +601,10 @@ class ParamsPanel(QWidget):
         button.setIcon(icon)
 
     @staticmethod
-    def _current_theme_mode() -> str:
+    def _current_theme_id() -> str:
         app = QApplication.instance()
-        return normalize_theme_mode(app.property("wfpTheme") if app is not None else "light")
+        raw = (app.property("wfpThemeId") or app.property("wfpTheme")) if app is not None else "light"
+        return normalize_theme_id(raw)
 
     # ------------------------------------------------------------------ dependent states
     def _update_table_state(self) -> None:

@@ -30,6 +30,8 @@ class FormatWorker(QObject):
     text_done = Signal(str)
     error = Signal(str)
     finished = Signal()
+    # 逐文件状态：{"index": int, "status": "running|success|skipped|failed", "output": str, "message": str}
+    file_state = Signal(dict)
 
     def __init__(
         self,
@@ -51,6 +53,7 @@ class FormatWorker(QObject):
         self.output_path = output_path
         self.font_resolver = font_resolver
         self._thread: Optional[threading.Thread] = None
+        self._file_log_buffer: Optional[list] = None
 
     def start(self) -> None:
         self._thread = threading.Thread(target=self._run, name="wfp-format-worker", daemon=True)
@@ -58,6 +61,8 @@ class FormatWorker(QObject):
 
     # ------------------------------------------------------------------ worker body
     def _log(self, message: str) -> None:
+        if self._file_log_buffer is not None:
+            self._file_log_buffer.append(str(message))
         self.log.emit(message)
 
     def _run(self) -> None:
@@ -89,7 +94,10 @@ class FormatWorker(QObject):
         total = len(self.files)
         for i, input_path in enumerate(self.files, start=1):
             base_name = os.path.basename(input_path)
+            index = i - 1
             self.progress.emit((i - 1) / total * 100, f"处理中 {i}/{total}: {base_name}")
+            self._file_log_buffer = []
+            self.file_state.emit({"index": index, "status": "running", "input": input_path})
             try:
                 try:
                     self._log(f"\n--- 开始处理文件 {i}/{total}: {base_name} ---")
@@ -98,14 +106,42 @@ class FormatWorker(QObject):
                     processor.format_document(input_path, str(output_path))
                     self._log(f"✓ 文件处理成功，已保存至: {output_path}")
                     success_count += 1
+                    self.file_state.emit(
+                        {
+                            "index": index,
+                            "status": "success",
+                            "input": input_path,
+                            "output": str(output_path),
+                            "details": "\n".join(self._file_log_buffer or []),
+                        }
+                    )
                 except LegacyConversionUnavailable as exc:
                     self._log(f"\n已跳过旧格式文件 {base_name}：\n{exc}")
                     skipped_count += 1
+                    self.file_state.emit(
+                        {
+                            "index": index,
+                            "status": "skipped",
+                            "input": input_path,
+                            "message": "旧格式文件，暂不支持直接转换",
+                            "details": "\n".join(self._file_log_buffer or []),
+                        }
+                    )
                 except Exception as exc:  # noqa: BLE001
                     logger.exception("处理文件失败: %s", input_path)
                     self._log(f"\n✗ 处理文件 {base_name} 时发生严重错误：\n{exc}")
                     fail_count += 1
+                    self.file_state.emit(
+                        {
+                            "index": index,
+                            "status": "failed",
+                            "input": input_path,
+                            "message": str(exc).splitlines()[0][:120] if str(exc) else "处理失败",
+                            "details": "\n".join(self._file_log_buffer or []),
+                        }
+                    )
             finally:
+                self._file_log_buffer = None
                 processor._cleanup_temp_files()
 
         summary_message = (

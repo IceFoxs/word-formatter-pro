@@ -14,185 +14,18 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 
-LIGHT_TOKENS: Dict[str, str] = {
-    "app_bg": "#F2F5FA",
-    "surface": "#FFFFFF",
-    "surface_alt": "#F8FAFC",
-    "surface_muted": "#F1F5F9",
-    "disabled_bg": "#F1F4F9",
-    "disabled_border": "#E4E9F1",
-    "border": "#E3E9F2",
-    "border_soft": "#E8EDF5",
-    "border_list": "#E2E8F1",
-    "border_input": "#DCE3ED",
-    "border_input_hover": "#B9C8DD",
-    "border_button": "#D8E0EC",
-    "border_button_disabled": "#E3E8F0",
-    "text": "#1E293B",
-    "text_strong": "#0F172A",
-    "text_body": "#334155",
-    "text_label": "#475569",
-    "text_button": "#274060",
-    "text_muted": "#64748B",
-    "text_faint": "#94A3B8",
-    "text_disabled": "#9AA8BD",
-    "link_color": "#475569",
-    "link_hover_text": "#1D4ED8",
-    "link_hover_bg": "#EEF4FF",
-    "link_pressed_bg": "#E0EAFF",
-    "danger": "#DC2626",
-    "primary": "#2563EB",
-    "primary_hover": "#1D4ED8",
-    "primary_pressed": "#1E40AF",
-    "primary_soft_bg": "#EAF1FF",
-    "primary_soft_hover": "#EEF4FF",
-    "primary_soft_pressed": "#E0EAFF",
-    "primary_soft_border": "#A9C2F5",
-    "primary_soft2_bg": "#E3EDFF",
-    "primary_soft3_bg": "#F3F7FF",
-    "primary_soft4_bg": "#E7EFFF",
-    "badge_bg": "#EAF2FF",
-    "badge_hover_text": "#FFFFFF",
-    "selection_bg": "#C7DBFF",
-    "selection_text": "#0F172A",
-    "combo_sel_bg": "#E8F0FF",
-    "combo_sel_text": "#0F172A",
-    "input_focus_bg": "#FFFFFF",
-    "tab_track": "#E7ECF4",
-    "tab_text": "#64748B",
-    "tab_hover_text": "#1D4ED8",
-    "tab_hover_bg": "rgba(255, 255, 255, 0.55)",
-    "tab_active_bg": "#FFFFFF",
-    "tab_active_text": "#1D4ED8",
-    "progress_track": "#E5EBF4",
-    "grad_from": "#2457E0",
-    "grad_to": "#3B82F6",
-    "grad_hover_from": "#1E48C7",
-    "grad_hover_to": "#2F74ED",
-    "grad_pressed": "#1B3FB2",
-    "grad_disabled": "#A9C0F3",
-    "grad_disabled_text": "#F4F8FF",
-    "progress_grad_from": "#2457E0",
-    "progress_grad_to": "#22C3A6",
-    "checkbox_bg": "#FFFFFF",
-    "checkbox_border": "#C3CEDD",
-    "checkbox_checked": "#2B5CE6",
-    "checkbox_checked_disabled": "#B9C9F2",
-    "checkbox_disabled_border": "#DFE5EE",
-    "section_bar": "#3B82F6",
-    "section_title": "#1E3A8A",
-    "scroll_handle": "#C8D2E0",
-    "scroll_handle_hover": "#9FB0C6",
-    "log_bg": "#0F172A",
-    "log_text": "#D7E0EE",
-    "log_border": "#1E293B",
-    "log_sel_bg": "#334155",
-    "log_sel_text": "#F8FAFC",
-    "tooltip_bg": "#0F172A",
-    "tooltip_text": "#F8FAFC",
-    "tooltip_border": "#1E293B",
-    "template_bar_bg": "#F4F7FF",
-    "template_bar_border": "#D9E5FF",
-    "template_combo_bg": "#FFFFFF",
-    "template_combo_border": "#C9D8F5",
-    "badge_builtin_bg": "#EEF2F7",
-    "badge_builtin_text": "#64748B",
-    "badge_user_bg": "#EAF1FF",
-    "badge_user_text": "#2563EB",
-    "nav_selected_bg": "#E4EAF3",
-    "nav_hover_bg": "#EDF1F7",
-}
+from .theme_presets import (
+    ALIASES as THEME_ALIASES,
+    DEFAULT_DARK_ID,
+    DEFAULT_LIGHT_ID,
+    SPEC_BY_ID as THEME_SPEC_BY_ID,
+    THEME_SPECS,
+    THEMES,
+)
 
-DARK_TOKENS: Dict[str, str] = {
-    "app_bg": "#0E1524",
-    "surface": "#172133",
-    "surface_alt": "#111A2B",
-    "surface_muted": "#1E2A41",
-    "disabled_bg": "#121A2B",
-    "disabled_border": "#243149",
-    "border": "#26344D",
-    "border_soft": "#22304A",
-    "border_list": "#24324B",
-    "border_input": "#2C3B56",
-    "border_input_hover": "#41567A",
-    "border_button": "#2C3B56",
-    "border_button_disabled": "#243149",
-    "text": "#DCE4F0",
-    "text_strong": "#F1F5F9",
-    "text_body": "#CBD5E1",
-    "text_label": "#A8B6CC",
-    "text_button": "#D4DEEE",
-    "text_muted": "#8FA2BF",
-    "text_faint": "#6F829E",
-    "text_disabled": "#5A6B84",
-    "link_color": "#A8B6CC",
-    "link_hover_text": "#8FB4FF",
-    "link_hover_bg": "#223A66",
-    "link_pressed_bg": "#1D3157",
-    "danger": "#F87171",
-    "primary": "#4F8EF7",
-    "primary_hover": "#6BA1FA",
-    "primary_pressed": "#3B82F6",
-    "primary_soft_bg": "#1D3157",
-    "primary_soft_hover": "#223A66",
-    "primary_soft_pressed": "#1B2C4E",
-    "primary_soft_border": "#3B5C97",
-    "primary_soft2_bg": "#223A66",
-    "primary_soft3_bg": "#1C2C49",
-    "primary_soft4_bg": "#243A63",
-    "badge_bg": "#1D3157",
-    "badge_hover_text": "#FFFFFF",
-    "selection_bg": "#2B4E8C",
-    "selection_text": "#F1F5F9",
-    "combo_sel_bg": "#223A66",
-    "combo_sel_text": "#F1F5F9",
-    "input_focus_bg": "#172133",
-    "tab_track": "#111A2B",
-    "tab_text": "#8FA2BF",
-    "tab_hover_text": "#8FB4FF",
-    "tab_hover_bg": "rgba(255, 255, 255, 0.06)",
-    "tab_active_bg": "#22304A",
-    "tab_active_text": "#8FB4FF",
-    "progress_track": "#22304A",
-    "grad_from": "#2563EB",
-    "grad_to": "#4F8EF7",
-    "grad_hover_from": "#1D4ED8",
-    "grad_hover_to": "#3B82F6",
-    "grad_pressed": "#1E40AF",
-    "grad_disabled": "#2B4E8C",
-    "grad_disabled_text": "#AFC4E6",
-    "progress_grad_from": "#2563EB",
-    "progress_grad_to": "#22C3A6",
-    "checkbox_bg": "#111A2B",
-    "checkbox_border": "#43546F",
-    "checkbox_checked": "#3B82F6",
-    "checkbox_checked_disabled": "#2B4E8C",
-    "checkbox_disabled_border": "#2C3B56",
-    "section_bar": "#4F8EF7",
-    "section_title": "#8FB4FF",
-    "scroll_handle": "#33445F",
-    "scroll_handle_hover": "#4A5F80",
-    "log_bg": "#0A101D",
-    "log_text": "#D7E0EE",
-    "log_border": "#1B2740",
-    "log_sel_bg": "#334155",
-    "log_sel_text": "#F8FAFC",
-    "tooltip_bg": "#0B1220",
-    "tooltip_text": "#E2E8F0",
-    "tooltip_border": "#334155",
-    "template_bar_bg": "#14213A",
-    "template_bar_border": "#243B63",
-    "template_combo_bg": "#111A2B",
-    "template_combo_border": "#2C4370",
-    "badge_builtin_bg": "#243149",
-    "badge_builtin_text": "#9CB0CE",
-    "badge_user_bg": "#1D3157",
-    "badge_user_text": "#8FB4FF",
-    "nav_selected_bg": "#24324B",
-    "nav_hover_bg": "#1B2942",
-}
-
-THEMES = {"light": LIGHT_TOKENS, "dark": DARK_TOKENS}
+# 兼容别名：默认浅色主题（素雪）与默认深色主题（墨夜）的 tokens
+LIGHT_TOKENS: Dict[str, str] = THEMES[DEFAULT_LIGHT_ID]
+DARK_TOKENS: Dict[str, str] = THEMES[DEFAULT_DARK_ID]
 
 _QSS_TEMPLATE = """
 QWidget {
@@ -244,6 +77,10 @@ QPushButton#LinkButton:hover {
 QPushButton#LinkButton:pressed {
     background: @link_pressed_bg;
 }
+QPushButton#LinkButton:disabled {
+    color: @text_faint;
+    background: transparent;
+}
 QPushButton#IconButton {
     background: transparent;
     border: none;
@@ -255,6 +92,69 @@ QPushButton#IconButton:hover {
 }
 QPushButton#IconButton:pressed {
     background: @link_pressed_bg;
+}
+
+/* ---------------- main nav sidebar ---------------- */
+/* 参考「左灰侧栏 + 右白内容卡」格局：侧栏直接置于窗口底色之上，无边框无圆角 */
+QFrame#NavSidebar {
+    background: transparent;
+    border: none;
+    border-radius: 0px;
+}
+QFrame#PageSurface {
+    background: @surface;
+    border: 1px solid @border;
+    border-radius: 12px;
+}
+/* 页面内的卡片融入整页白色大卡，避免「卡中卡」 */
+QFrame#PageSurface QFrame#Card {
+    background: transparent;
+    border: none;
+}
+QFrame#PageSurface QFrame#ConfigFooterBar {
+    background: transparent;
+    border: none;
+    border-top: 1px solid @border_soft;
+    border-radius: 0px;
+}
+QLabel#ThemeGroupTitle {
+    color: @text_strong;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 2px 2px 2px;
+    background: transparent;
+}
+QLabel#NavSectionLabel {
+    color: @text_faint;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 6px 2px 6px;
+    background: transparent;
+}
+QPushButton#NavItem {
+    background: transparent;
+    border: none;
+    border-radius: 9px;
+    color: @text_body;
+    font-size: 13px;
+    font-weight: 500;
+    text-align: left;
+    padding: 0px 10px;
+}
+QPushButton#NavItem[collapsed="true"] {
+    padding: 0px;
+    text-align: center;
+}
+QPushButton#NavItem:hover {
+    background: @nav_hover_bg;
+}
+QPushButton#NavItem:checked {
+    background: @nav_selected_bg;
+    color: @text_strong;
+    font-weight: 600;
+}
+QStackedWidget#PageStack {
+    background: transparent;
 }
 
 /* ---------------- cards ---------------- */
@@ -275,8 +175,8 @@ QLabel#CardHint {
 QLabel#CountChip {
     background: @surface_muted;
     color: @text_label;
-    border-radius: 9px;
-    padding: 2px 9px;
+    border-radius: 11px;
+    padding: 0px 10px;
     font-size: 11px;
     font-weight: 600;
 }
@@ -330,7 +230,31 @@ QPushButton:pressed {
     background: @primary_soft4_bg;
 }
 QPushButton:disabled {
-    color: @text_disabled;
+    color: @text_faint;
+    background: @surface_alt;
+    border-color: @border_button_disabled;
+}
+QPushButton#AccentButton {
+    background: @primary_soft_bg;
+    border: 1px solid @primary_soft_border;
+    color: @primary;
+    padding: 6px 26px 6px 12px;
+}
+QPushButton#AccentButton::menu-indicator {
+    image: none;
+    width: 0px;
+    height: 0px;
+}
+QPushButton#AccentButton:hover {
+    background: @primary_soft2_bg;
+    border-color: @primary_soft_border;
+    color: @primary_hover;
+}
+QPushButton#AccentButton:pressed {
+    background: @primary_soft4_bg;
+}
+QPushButton#AccentButton:disabled {
+    color: @text_faint;
     background: @surface_alt;
     border-color: @border_button_disabled;
 }
@@ -460,16 +384,18 @@ QPlainTextEdit:focus {
     border: 1px solid @primary;
     background: @input_focus_bg;
 }
-QPlainTextEdit#LogView {
-    background-color: @log_bg;
-    color: @log_text;
-    border: 1px solid @log_border;
+/* 日志框跟随当前主题：浅色主题为浅底深字，深色主题为深底浅字
+   LogView 为主界面「操作日志」，AppLogView 为设置「软件日志」 */
+QPlainTextEdit#LogView, QPlainTextEdit#AppLogView, QPlainTextEdit#DetailView {
+    background-color: palette(base);
+    color: palette(text);
+    border: 1px solid palette(mid);
     border-radius: 10px;
     padding: 9px 10px;
     font-family: "Menlo", "Monaco", "Consolas", "Courier New", monospace;
     font-size: 12px;
-    selection-background-color: @log_sel_bg;
-    selection-color: @log_sel_text;
+    selection-background-color: palette(highlight);
+    selection-color: palette(highlighted-text);
 }
 QPlainTextEdit#HelpView {
     background: @surface_alt;
@@ -499,6 +425,41 @@ QListWidget::item:hover {
 QListWidget::item:selected {
     background: @primary_soft2_bg;
     color: @link_hover_text;
+}
+/* 文档处理列表（表格）：文档 / 状态 / 输出·说明 / 操作（查看详情） */
+QTableWidget#FileTable {
+    background: @surface_alt;
+    border: 1px solid @border_list;
+    border-radius: 9px;
+    gridline-color: transparent;
+    outline: 0;
+    font-size: 12.5px;
+    color: @text_body;
+}
+QTableWidget#FileTable::item {
+    padding: 0px 6px;
+    border: none;
+    color: @text_body;
+}
+QTableWidget#FileTable::item:hover {
+    background: @link_hover_bg;
+}
+QTableWidget#FileTable::item:selected {
+    background: @primary_soft2_bg;
+    color: @text_strong;
+}
+QTableWidget#FileTable QHeaderView::section {
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid @border_soft;
+    color: @text_faint;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 6px;
+}
+QTableWidget#FileTable QTableCornerButton::section {
+    background: transparent;
+    border: none;
 }
 
 /* ---------------- checkbox ---------------- */
@@ -966,22 +927,49 @@ QMessageBox QPushButton {
     min-width: 78px;
     padding: 6px 14px;
 }
-QToolTip {
-    background: @tooltip_bg;
-    color: @tooltip_text;
-    border: 1px solid @tooltip_border;
-    padding: 6px 8px;
+QMenu {
+    background: @surface;
+    border: 1px solid @border;
+    border-radius: 8px;
+    padding: 5px;
+}
+QMenu::item {
+    padding: 7px 18px 7px 12px;
     border-radius: 6px;
-    font-size: 12px;
+    color: @text;
+    font-size: 12.5px;
+    background: transparent;
+}
+QMenu::item:selected {
+    background: @primary_soft_bg;
+    color: @primary;
+}
+QMenu::item:disabled {
+    color: @text_faint;
+}
+QMenu::separator {
+    height: 1px;
+    background: @border_soft;
+    margin: 4px 8px;
 }
 """
 
+# QToolTip 是独立的顶层弹窗，不继承窗口级样式表，必须在应用级单独设置。
+# 颜色全部走 QPalette 角色（随主题切换），所以只需设置一次，切换主题不用重建。
+_TOOLTIP_STYLESHEET = """QToolTip {
+    background-color: palette(alternate-base);
+    color: palette(text);
+    border: 1px solid palette(mid);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 12px;
+}"""
+
 _TOKEN_RE = re.compile(r"@([a-z_][a-z0-9_]*)")
 
-# The QSS below is written once and references colors through palette roles
-# (palette(...)) or theme-neutral translucent overlays. Theme switching then
-# only swaps the application QPalette, which repaints instantly instead of
-# re-polishing hundreds of widgets with a new stylesheet.
+# The QSS is written once and resolves colors through palette roles, so switching
+# between the 14 themes only swaps the application palette (+ a light re-polish)
+# instead of re-parsing a new stylesheet for hundreds of widgets.
 _QSS_TOKEN_MAP: Dict[str, str] = {
     "app_bg": "palette(window)",
     "surface": "palette(alternate-base)",
@@ -1006,24 +994,24 @@ _QSS_TOKEN_MAP: Dict[str, str] = {
     "text_disabled": "rgba(148, 163, 184, 0.55)",
     "link_color": "palette(bright-text)",
     "link_hover_text": "palette(link)",
-    "link_hover_bg": "rgba(59, 130, 246, 0.10)",
-    "link_pressed_bg": "rgba(59, 130, 246, 0.18)",
+    "link_hover_bg": "rgba(148, 163, 184, 0.14)",
+    "link_pressed_bg": "rgba(148, 163, 184, 0.22)",
     "danger": "#DC2626",
     "primary": "palette(highlight)",
     "primary_hover": "palette(link)",
     "primary_pressed": "palette(link-visited)",
-    "primary_soft_bg": "rgba(59, 130, 246, 0.12)",
-    "primary_soft_hover": "rgba(59, 130, 246, 0.10)",
-    "primary_soft_pressed": "rgba(59, 130, 246, 0.18)",
-    "primary_soft_border": "rgba(59, 130, 246, 0.38)",
-    "primary_soft2_bg": "rgba(59, 130, 246, 0.16)",
-    "primary_soft3_bg": "rgba(59, 130, 246, 0.10)",
-    "primary_soft4_bg": "rgba(59, 130, 246, 0.20)",
-    "badge_bg": "rgba(59, 130, 246, 0.12)",
+    "primary_soft_bg": "rgba(148, 163, 184, 0.16)",
+    "primary_soft_hover": "rgba(148, 163, 184, 0.12)",
+    "primary_soft_pressed": "rgba(148, 163, 184, 0.22)",
+    "primary_soft_border": "rgba(148, 163, 184, 0.40)",
+    "primary_soft2_bg": "rgba(148, 163, 184, 0.20)",
+    "primary_soft3_bg": "rgba(148, 163, 184, 0.10)",
+    "primary_soft4_bg": "rgba(148, 163, 184, 0.24)",
+    "badge_bg": "rgba(148, 163, 184, 0.18)",
     "badge_hover_text": "#FFFFFF",
-    "selection_bg": "rgba(59, 130, 246, 0.25)",
+    "selection_bg": "rgba(148, 163, 184, 0.30)",
     "selection_text": "palette(text)",
-    "combo_sel_bg": "rgba(59, 130, 246, 0.18)",
+    "combo_sel_bg": "rgba(148, 163, 184, 0.22)",
     "combo_sel_text": "palette(text)",
     "input_focus_bg": "palette(alternate-base)",
     "tab_track": "palette(midlight)",
@@ -1033,19 +1021,19 @@ _QSS_TOKEN_MAP: Dict[str, str] = {
     "tab_active_bg": "palette(alternate-base)",
     "tab_active_text": "palette(link)",
     "progress_track": "palette(midlight)",
-    "grad_from": "#2457E0",
-    "grad_to": "#3B82F6",
-    "grad_hover_from": "#1E48C7",
-    "grad_hover_to": "#2F74ED",
-    "grad_pressed": "#1B3FB2",
-    "grad_disabled": "rgba(59, 130, 246, 0.42)",
+    "grad_from": "palette(highlight)",
+    "grad_to": "palette(link)",
+    "grad_hover_from": "palette(link)",
+    "grad_hover_to": "palette(highlight)",
+    "grad_pressed": "palette(link-visited)",
+    "grad_disabled": "rgba(148, 163, 184, 0.42)",
     "grad_disabled_text": "rgba(255, 255, 255, 0.88)",
-    "progress_grad_from": "#2457E0",
-    "progress_grad_to": "#22C3A6",
+    "progress_grad_from": "palette(highlight)",
+    "progress_grad_to": "palette(link)",
     "checkbox_bg": "palette(base)",
     "checkbox_border": "palette(dark)",
     "checkbox_checked": "palette(highlight)",
-    "checkbox_checked_disabled": "rgba(59, 130, 246, 0.35)",
+    "checkbox_checked_disabled": "rgba(148, 163, 184, 0.45)",
     "checkbox_disabled_border": "palette(midlight)",
     "section_bar": "palette(highlight)",
     "section_title": "palette(link)",
@@ -1059,13 +1047,13 @@ _QSS_TOKEN_MAP: Dict[str, str] = {
     "tooltip_bg": "#0B1220",
     "tooltip_text": "#E2E8F0",
     "tooltip_border": "#334155",
-    "template_bar_bg": "rgba(59, 130, 246, 0.07)",
-    "template_bar_border": "rgba(59, 130, 246, 0.26)",
+    "template_bar_bg": "rgba(148, 163, 184, 0.10)",
+    "template_bar_border": "rgba(148, 163, 184, 0.30)",
     "template_combo_bg": "palette(alternate-base)",
-    "template_combo_border": "rgba(59, 130, 246, 0.38)",
+    "template_combo_border": "rgba(148, 163, 184, 0.40)",
     "badge_builtin_bg": "palette(midlight)",
     "badge_builtin_text": "palette(light)",
-    "badge_user_bg": "rgba(59, 130, 246, 0.12)",
+    "badge_user_bg": "rgba(148, 163, 184, 0.18)",
     "badge_user_text": "palette(highlight)",
     "nav_selected_bg": "palette(midlight)",
     "nav_hover_bg": "rgba(148, 163, 184, 0.14)",
@@ -1076,18 +1064,48 @@ _QSS_TOKEN_MAP: Dict[str, str] = {
 _STYLESHEET_CACHE: Dict[str, str] = {}
 _PALETTE_CACHE: Dict[str, QPalette] = {}
 
+# 主题解析：theme id（如 light_snow / dark_ink）与旧的 light / dark 别名都接受。
+# 新增主题只需在 theme_presets.THEME_SPECS 里追加一条配置，无需改 UI 或样式代码。
+
+
+def normalize_theme_id(theme: str | None) -> str:
+    raw = str(theme or "").strip().lower()
+    raw = THEME_ALIASES.get(raw, raw)
+    return raw if raw in THEMES else DEFAULT_LIGHT_ID
+
+
+def theme_spec(theme: str | None) -> Dict[str, str]:
+    return THEME_SPEC_BY_ID[normalize_theme_id(theme)]
+
+
+def theme_mode(theme: str | None) -> str:
+    """Return ``"light"`` or ``"dark"`` for a theme id (or legacy mode alias)."""
+    return str(theme_spec(theme).get("mode", "light"))
+
 
 def normalize_theme_mode(mode: str | None) -> str:
-    return "dark" if str(mode or "").strip().lower() == "dark" else "light"
+    """Legacy helper: accept a theme id or light/dark mode, return the mode."""
+    raw = str(mode or "").strip().lower()
+    if raw in ("light", "dark"):
+        return raw
+    if raw in THEME_ALIASES:
+        return theme_mode(THEME_ALIASES[raw])
+    if raw in THEMES:
+        return theme_mode(raw)
+    return "light"
 
 
-def tokens_for(mode: str | None = "light") -> Dict[str, str]:
-    return THEMES[normalize_theme_mode(mode)]
+def theme_display_name(theme: str | None) -> str:
+    spec = theme_spec(theme)
+    return f'{spec.get("name", "")} {spec.get("name_en", "")}'.strip()
 
 
-def build_stylesheet(mode: str = "light") -> str:
-    """Return the mode-independent stylesheet (colors resolve via QPalette roles)."""
-    normalized = normalize_theme_mode(mode)
+def tokens_for(theme: str | None = "light") -> Dict[str, str]:
+    return THEMES[normalize_theme_id(theme)]
+
+
+def build_stylesheet(theme: str = "light") -> str:
+    """Return the shared stylesheet (colors resolve through QPalette roles)."""
     cached = _STYLESHEET_CACHE.get("common")
     if cached is not None:
         return cached
@@ -1100,16 +1118,15 @@ def build_stylesheet(mode: str = "light") -> str:
 
     stylesheet = _TOKEN_RE.sub(replace, _QSS_TEMPLATE)
     _STYLESHEET_CACHE["common"] = stylesheet
-    _STYLESHEET_CACHE[normalized] = stylesheet
     return stylesheet
 
 
-def build_palette(mode: str = "light") -> QPalette:
-    normalized = normalize_theme_mode(mode)
-    cached = _PALETTE_CACHE.get(normalized)
+def build_palette(theme: str = "light") -> QPalette:
+    theme_id = normalize_theme_id(theme)
+    cached = _PALETTE_CACHE.get(theme_id)
     if cached is not None:
         return QPalette(cached)
-    t = tokens_for(normalized)
+    t = tokens_for(theme_id)
     palette = QPalette()
     palette.setColor(QPalette.ColorRole.Window, QColor(t["app_bg"]))
     palette.setColor(QPalette.ColorRole.WindowText, QColor(t["text"]))
@@ -1131,7 +1148,7 @@ def build_palette(mode: str = "light") -> QPalette:
     palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(t["tooltip_bg"]))
     palette.setColor(QPalette.ColorRole.ToolTipText, QColor(t["tooltip_text"]))
     palette.setColor(QPalette.ColorRole.PlaceholderText, QColor(t["text_faint"]))
-    _PALETTE_CACHE[normalized] = QPalette(palette)
+    _PALETTE_CACHE[theme_id] = QPalette(palette)
     return palette
 
 
@@ -1291,8 +1308,8 @@ def _apply_windows_titlebar(window: QWidget, mode: str, bg_hex: str, fg_hex: str
         pass
 
 
-def _titlebar_colors(window: QWidget, mode: str):
-    tokens = tokens_for(mode)
+def _titlebar_colors(window: QWidget, theme: str):
+    tokens = tokens_for(theme)
     token_name = window.property("wfpTitlebarBg")
     bg = tokens.get(str(token_name), tokens["app_bg"]) if token_name else tokens["app_bg"]
     return bg, tokens["text_strong"]
@@ -1304,7 +1321,7 @@ def _native_platform() -> str:
     return platform
 
 
-def _apply_native_titlebar(window: QWidget, mode: str) -> None:
+def _apply_native_titlebar(window: QWidget, theme: str) -> None:
     """Match the native window frame color to the in-app theme background."""
     if not window.isWindow():
         return
@@ -1314,7 +1331,8 @@ def _apply_native_titlebar(window: QWidget, mode: str) -> None:
     platform = _native_platform()
     if platform not in ("cocoa", "windows"):
         return
-    bg_hex, fg_hex = _titlebar_colors(window, mode)
+    mode = normalize_theme_mode(theme)
+    bg_hex, fg_hex = _titlebar_colors(window, theme)
     if platform == "cocoa":
         _apply_macos_titlebar(window, bg_hex, mode)
     elif platform == "windows":  # pragma: no cover - Windows only
@@ -1327,7 +1345,7 @@ class _TitlebarSync(QObject):
     def eventFilter(self, obj, event):  # noqa: N802 (Qt naming)
         if event.type() == QEvent.Type.Show and isinstance(obj, QWidget) and obj.isWindow():
             if not _is_popup_like(obj):
-                _apply_native_titlebar(obj, current_theme_mode())
+                _apply_native_titlebar(obj, current_theme_id())
         return False
 
 
@@ -1338,26 +1356,36 @@ def _install_titlebar_sync(app) -> None:
         setattr(app, "_wfp_titlebar_sync", sync)
 
 
-def apply_window_theme(window: QWidget, mode: str = "light") -> None:
-    """Apply the theme stylesheet to a top-level window (children inherit it)."""
-    normalized = normalize_theme_mode(mode)
-    stylesheet = build_stylesheet(normalized)
-    if window.styleSheet() != stylesheet:
-        window.setStyleSheet(stylesheet)
-    _apply_native_titlebar(window, normalized)
+def apply_window_theme(window: QWidget, theme: str = "light") -> None:
+    """Apply the stylesheet (once) and titlebar chrome for ``theme`` to a top window.
+
+    子窗口（如挂在主窗口下的设置对话框）直接继承父窗口样式表，无需重复设置。
+    """
+    theme_id = normalize_theme_id(theme)
+    parent = window.parentWidget()
+    inherits = parent is not None and bool(parent.styleSheet())
+    if not inherits:
+        stylesheet = build_stylesheet(theme_id)
+        if window.styleSheet() != stylesheet:
+            window.setStyleSheet(stylesheet)
+    _apply_native_titlebar(window, theme_id)
+
+
+def current_theme_id(app: Optional[QApplication] = None) -> str:
+    target = app or QApplication.instance()
+    if target is None:
+        return DEFAULT_LIGHT_ID
+    raw = target.property("wfpThemeId") or target.property("wfpTheme")
+    return normalize_theme_id(raw)
 
 
 def current_theme_mode(app: Optional[QApplication] = None) -> str:
-    target = app or QApplication.instance()
-    return normalize_theme_mode(target.property("wfpTheme") if target is not None else "light")
+    """Return ``"light"`` or ``"dark"`` for the active theme."""
+    return theme_mode(current_theme_id(app))
 
 
 def _polish_windows(app: QApplication) -> None:
-    """Re-evaluate palette-based QSS rules after swapping the app palette.
-
-    The stylesheet itself is mode-independent, so no widget needs a new style
-    sheet; a light polish is enough to refresh palette(...) color roles.
-    """
+    """Re-evaluate palette-based QSS rules after swapping the app palette."""
     widgets: Dict[int, QWidget] = {}
     for top in app.topLevelWidgets():
         if not isinstance(top, QWidget) or _is_popup_like(top):
@@ -1369,31 +1397,33 @@ def _polish_windows(app: QApplication) -> None:
         widget.style().polish(widget)
 
 
-def apply_theme(app, mode: str = "light") -> str:
-    """Apply palette + native titlebar appearance and refresh palette-based QSS.
+def apply_theme(app, theme: str = "light") -> str:
+    """Apply a built-in theme (theme id, or legacy ``light`` / ``dark``).
 
-    The stylesheet itself is shared between light/dark and colors are resolved
-    through QPalette roles, so switching themes only swaps the palette and
-    re-polishes widgets instead of re-applying a huge stylesheet.
+    The stylesheet is shared; switching themes swaps the application QPalette
+    (window / surface / text / border / primary roles) and re-polishes widgets,
+    which is markedly faster than re-parsing a stylesheet for every theme.
+    Returns the normalized theme id.
     """
-    normalized = normalize_theme_mode(mode)
+    theme_id = normalize_theme_id(theme)
+    mode = theme_mode(theme_id)
     try:
-        scheme = Qt.ColorScheme.Dark if normalized == "dark" else Qt.ColorScheme.Light
+        scheme = Qt.ColorScheme.Dark if mode == "dark" else Qt.ColorScheme.Light
         app.styleHints().setColorScheme(scheme)
     except Exception:
         pass
-    app.setPalette(build_palette(normalized))
-    app.setProperty("wfpTheme", normalized)
+    app.setPalette(build_palette(theme_id))
+    app.setProperty("wfpTheme", mode)
+    app.setProperty("wfpThemeId", theme_id)
+    if app.styleSheet() != _TOOLTIP_STYLESHEET:
+        app.setStyleSheet(_TOOLTIP_STYLESHEET)
     _install_titlebar_sync(app)
     for widget in app.topLevelWidgets():
-        if not isinstance(widget, QWidget):
+        if not isinstance(widget, QWidget) or _is_popup_like(widget):
             continue
-        if widget.parentWidget() is None and not _is_popup_like(widget):
-            apply_window_theme(widget, normalized)
-        elif not _is_popup_like(widget):
-            _apply_native_titlebar(widget, normalized)
+        apply_window_theme(widget, theme_id)
     _polish_windows(app)
-    return normalized
+    return theme_id
 
 
 def asset_path(name: str) -> str:

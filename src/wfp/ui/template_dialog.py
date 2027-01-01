@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable, List, Optional
+from typing import Dict, Callable, List, Optional
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -41,13 +42,19 @@ from ..version import (
     about_info_items,
     about_info_text,
 )
+from .app_log import app_log
 from .params_panel import ParamsPanel
 from .theme import (
     apply_window_theme,
+    current_theme_id,
+    normalize_theme_id,
     normalize_theme_mode,
     render_svg_pixmap,
+    theme_display_name,
+    theme_mode,
     tokens_for,
 )
+from .theme_gallery import ThemeGallery
 from .update_manager import UpdateManager
 from .widgets import ElidedLabel, ToggleSwitch, WheelSafeComboBox
 
@@ -138,16 +145,20 @@ class SettingsDialog(QDialog):
     NAV_GROUP_STARTS = ("templates", "updates")
     NAV_ICONS = {
         "general": "nav_general.svg",
+        "appearance": "nav_appearance.svg",
         "templates": "nav_templates.svg",
         "storage": "nav_storage.svg",
         "updates": "nav_updates.svg",
+        "logs": "nav_log.svg",
         "about": "app_icon.svg",
     }
     NAV_ITEMS = (
-        ("general", "常规", ("外观", "主题", "输出", "目录", "保存", "展示", "布局", "帮助", "说明", "重置")),
+        ("general", "常规", ("输出", "目录", "保存", "布局", "帮助", "说明", "重置")),
+        ("appearance", "外观", ("外观", "主题", "配色", "颜色", "浅色", "深色", "外观主题")),
         ("templates", "配置模板", ("模板", "保存", "编辑", "参数", "重命名", "删除")),
         ("storage", "模板与迁移", ("目录", "路径", "迁移", "导入", "存储", "旧版")),
-        ("updates", "更新管理", ("更新", "检查", "下载", "日志", "升级", "自动", "新版", "安装", "github")),
+        ("updates", "更新管理", ("更新", "检查", "下载", "升级", "自动", "新版", "安装", "github")),
+        ("logs", "软件日志", ("日志", "调试", "记录", "软件", "运行", "log")),
         ("about", "关于", ("关于", "版本", "构建", "运行时", "平台", "许可", "开源", "仓库", "反馈", "license")),
     )
 
@@ -266,7 +277,7 @@ class SettingsDialog(QDialog):
         """按当前主题给侧栏搜索/导航图标着色并更新分组分隔线颜色。"""
         if not hasattr(self, "nav_list"):
             return
-        tokens = tokens_for(self._resolve_theme_mode())
+        tokens = tokens_for(self._resolve_theme_id())
         icon_color = tokens.get("text_body", "#334155")
         dpr = float(self.devicePixelRatioF() or 1.0)
         for name in {self.NAV_ICONS[key] for key, _, _ in self.NAV_ITEMS} | {"search.svg"}:
@@ -291,15 +302,26 @@ class SettingsDialog(QDialog):
         self.stack = QStackedWidget(self)
         self.stack.setObjectName("SettingsStack")
         self.general_page = self._build_general_page()
+        self.appearance_page = self._build_appearance_page()
         self.templates_page = self._build_templates_page()
         self.storage_page = self._build_storage_page()
         self.updates_page = self._build_updates_page()
+        self.logs_page = self._build_logs_page()
         self.about_page = self._build_about_page()
-        self.stack.addWidget(self.general_page)
-        self.stack.addWidget(self.templates_page)
-        self.stack.addWidget(self.storage_page)
-        self.stack.addWidget(self.updates_page)
-        self.stack.addWidget(self.about_page)
+        # 导航 key → 页面索引（按此表顺序排列，新增页面只需登记一项）
+        self._page_stack = (
+            ("general", self.general_page),
+            ("appearance", self.appearance_page),
+            ("templates", self.templates_page),
+            ("storage", self.storage_page),
+            ("updates", self.updates_page),
+            ("logs", self.logs_page),
+            ("about", self.about_page),
+        )
+        self._page_indices: Dict[str, int] = {}
+        for key, page in self._page_stack:
+            self._page_indices[key] = self.stack.count()
+            self.stack.addWidget(page)
         wrapper.addWidget(self.stack, 1)
         return wrapper
 
@@ -384,24 +406,26 @@ class SettingsDialog(QDialog):
         scroll.setWidget(content)
         page_layout.addWidget(scroll, 1)
 
-        # 外观
+        # 外观（主题选择已独立为「外观」页，这里展示当前主题并提供入口）
         layout.addWidget(self._section_label("外观", content))
         appearance_card = self._card(content)
-        self.theme_combo = WheelSafeComboBox(self)
-        self.theme_combo.addItem("浅色模式", "light")
-        self.theme_combo.addItem("深色模式", "dark")
-        self.theme_combo.setMinimumWidth(170)
-        self.theme_combo.setMinimumHeight(34)
-        theme_mode = self._resolve_theme_mode()
-        self.theme_combo.setCurrentIndex(max(0, self.theme_combo.findData(theme_mode)))
-        self.theme_combo.currentIndexChanged.connect(self._on_theme_changed)
+        self.open_appearance_btn = QPushButton("更改外观", appearance_card)
+        self.open_appearance_btn.setMinimumHeight(34)
+        self.open_appearance_btn.setMinimumWidth(110)
+        self.open_appearance_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_appearance_btn.clicked.connect(self._goto_appearance)
         self._setting_row(
             appearance_card,
-            "外观主题",
-            "切换浅色 / 深色主题，修改后立即生效并自动记住。",
-            self.theme_combo,
+            "主题外观",
+            "浅色 / 深色共 14 套主题，点击右侧按钮前往「外观」选择，修改后立即生效并自动记住。",
+            self.open_appearance_btn,
             first=True,
         )
+        self.current_theme_label = ElidedLabel("", appearance_card)
+        self.current_theme_label.setObjectName("SettingPathValue")
+        self.current_theme_label.setContentsMargins(16, 0, 16, 10)
+        self._refresh_current_theme_label()
+        appearance_card.layout().addWidget(self.current_theme_label)
         layout.addWidget(appearance_card)
 
         # 输出
@@ -465,6 +489,127 @@ class SettingsDialog(QDialog):
         layout.addWidget(misc_card)
         layout.addStretch(1)
         return page
+
+    # ---- page: 外观 ----
+    def _build_appearance_page(self) -> QWidget:
+        page = QWidget(self)
+        page.setObjectName("SettingsPage")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(4, 2, 4, 0)
+        page_layout.setSpacing(8)
+        scroll = self._scroll_page(page)
+        content = QWidget()
+        content.setObjectName("SettingsPageContent")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(2, 4, 8, 12)
+        layout.setSpacing(8)
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll, 1)
+
+        layout.addWidget(self._section_label("主题外观", content))
+        card = self._card(content)
+        self.theme_gallery = ThemeGallery(card)
+        self.theme_gallery.set_current(self._resolve_theme_id())
+        self.theme_gallery.themeSelected.connect(self._on_theme_picked)
+        card.layout().addWidget(self.theme_gallery)
+        layout.addWidget(card)
+        layout.addStretch(1)
+        return page
+
+    # ---- page: 软件日志 ----
+    def _build_logs_page(self) -> QWidget:
+        page = QWidget(self)
+        page.setObjectName("SettingsPage")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(4, 2, 4, 0)
+        page_layout.setSpacing(8)
+        scroll = self._scroll_page(page)
+        content = QWidget()
+        content.setObjectName("SettingsPageContent")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(2, 4, 8, 12)
+        layout.setSpacing(8)
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll, 1)
+
+        layout.addWidget(self._section_label("软件运行日志", content))
+        card = self._card(content)
+        inner = QVBoxLayout()
+        inner.setContentsMargins(14, 12, 14, 12)
+        inner.setSpacing(8)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        desc = QLabel(
+            "记录主题切换、检查更新、参数与模板设置等软件级操作；"
+            "「智能排版」的操作日志在主界面的「操作日志」中查看。",
+            card,
+        )
+        desc.setObjectName("SettingRowDesc")
+        desc.setWordWrap(True)
+        top.addWidget(desc, 1)
+        self.app_log_copy_btn = QPushButton("复制全部", card)
+        self.app_log_copy_btn.setMinimumHeight(30)
+        self.app_log_copy_btn.setMinimumWidth(84)
+        self.app_log_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.app_log_copy_btn.clicked.connect(self._copy_app_log)
+        top.addWidget(self.app_log_copy_btn)
+        self.app_log_clear_btn = QPushButton("清空", card)
+        self.app_log_clear_btn.setMinimumHeight(30)
+        self.app_log_clear_btn.setMinimumWidth(64)
+        self.app_log_clear_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.app_log_clear_btn.clicked.connect(self._clear_app_log)
+        top.addWidget(self.app_log_clear_btn)
+        inner.addLayout(top)
+
+        self.app_log_view = QPlainTextEdit(card)
+        self.app_log_view.setObjectName("AppLogView")
+        self.app_log_view.setReadOnly(True)
+        self.app_log_view.setMaximumBlockCount(2000)
+        self.app_log_view.setMinimumHeight(300)
+        self.app_log_view.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        inner.addWidget(self.app_log_view, 1)
+
+        self.app_log_status = QLabel("", card)
+        self.app_log_status.setObjectName("SettingRowDesc")
+        inner.addWidget(self.app_log_status)
+        self._app_log_status_timer = QTimer(self)
+        self._app_log_status_timer.setSingleShot(True)
+        self._app_log_status_timer.timeout.connect(lambda: self.app_log_status.setText(""))
+        card.layout().addLayout(inner)
+        layout.addWidget(card, 1)
+
+        self._refresh_app_log_view()
+        app_log.subscribe(self._on_app_log_changed)
+        self.destroyed.connect(lambda *_: app_log.unsubscribe(self._on_app_log_changed))
+        return page
+
+    def _on_app_log_changed(self) -> None:
+        self._refresh_app_log_view()
+
+    def _refresh_app_log_view(self) -> None:
+        view = getattr(self, "app_log_view", None)
+        if view is None:
+            return
+        text = app_log.text()
+        if view.toPlainText() != text:
+            view.setPlainText(text)
+            bar = view.verticalScrollBar()
+            bar.setValue(bar.maximum())
+
+    def _copy_app_log(self) -> None:
+        text = app_log.text()
+        QApplication.clipboard().setText(text)
+        self._flash_app_log_status(f"已复制 {len(text.splitlines()) if text else 0} 条日志")
+
+    def _clear_app_log(self) -> None:
+        app_log.clear()
+        self._refresh_app_log_view()
+        self._flash_app_log_status("日志已清空")
+
+    def _flash_app_log_status(self, text: str) -> None:
+        self.app_log_status.setText(text)
+        self._app_log_status_timer.start(1800)
 
     # ---- page: 配置模板 ----
     def _build_templates_page(self) -> QWidget:
@@ -1164,7 +1309,7 @@ class SettingsDialog(QDialog):
         super().showEvent(event)
         parent = self.parentWidget()
         if not self.styleSheet() and (parent is None or not parent.styleSheet()):
-            apply_window_theme(self, self._resolve_theme_mode())
+            apply_window_theme(self, self._resolve_theme_id())
         self._refresh_nav_icons()
 
     def _on_nav_changed(self, row: int) -> None:
@@ -1173,8 +1318,7 @@ class SettingsDialog(QDialog):
         key = self.nav_list.item(row).data(Qt.ItemDataRole.UserRole)
         if key == _SettingsNavList.SPACER_KEY:
             return
-        mapping = {"general": 0, "templates": 1, "storage": 2, "updates": 3, "about": 4}
-        self.stack.setCurrentIndex(mapping.get(key, 0))
+        self.stack.setCurrentIndex(getattr(self, "_page_indices", {}).get(key, 0))
         if key == "templates":
             self._ensure_editor()
         elif key == "updates":
@@ -1254,22 +1398,38 @@ class SettingsDialog(QDialog):
                 pass
 
     # ------------------------------------------------------------------ theme / misc actions
-    def _resolve_theme_mode(self) -> str:
+    def _resolve_theme_id(self) -> str:
         if self._current_theme_provider is not None:
             try:
-                return normalize_theme_mode(self._current_theme_provider())
+                return normalize_theme_id(self._current_theme_provider())
             except Exception:
                 pass
-        app = QApplication.instance()
-        return normalize_theme_mode(app.property("wfpTheme") if app is not None else "light")
+        return current_theme_id()
 
-    def _on_theme_changed(self, index: int) -> None:
-        if index < 0:
-            return
-        mode = self.theme_combo.itemData(index)
-        if self._on_theme_change is not None and mode:
-            self._on_theme_change(str(mode))
+    def _resolve_theme_mode(self) -> str:
+        return theme_mode(self._resolve_theme_id())
+
+    def _refresh_current_theme_label(self) -> None:
+        label = getattr(self, "current_theme_label", None)
+        if label is not None:
+            label.setFullText(f"当前主题：{theme_display_name(current_theme_id())}")
+
+    def _goto_appearance(self) -> None:
+        for row in range(self.nav_list.count()):
+            item = self.nav_list.item(row)
+            if item is not None and item.data(Qt.ItemDataRole.UserRole) == "appearance":
+                self.nav_list.setCurrentRow(row)
+                return
+
+    def _on_theme_picked(self, theme_id: str) -> None:
+        if self._on_theme_change is not None and theme_id:
+            self._on_theme_change(str(theme_id))
         self._refresh_nav_icons()
+        gallery = getattr(self, "theme_gallery", None)
+        if gallery is not None:
+            gallery.set_current(theme_id)
+            gallery.refresh_theme()
+        self._refresh_current_theme_label()
 
     def _on_help_clicked(self) -> None:
         if self._on_show_help is not None:

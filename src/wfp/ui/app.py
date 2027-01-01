@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QApplication
 
 from ..platform import config_store
 from ..version import APP_NAME, __version__
+from .tooltip import install_bubble_tooltips
 from .theme import apply_theme, asset_path
 
 _UI_FONT_CANDIDATES = (
@@ -61,7 +62,8 @@ def create_app(argv: Optional[Sequence[str]] = None) -> QApplication:
     font.setPixelSize(13)
     app.setFont(font)
     app.setWindowIcon(QIcon(asset_path("app_icon.png")))
-    apply_theme(app, config_store.load_theme_mode())
+    apply_theme(app, config_store.load_theme_id())
+    install_bubble_tooltips(app)
     return app
 
 

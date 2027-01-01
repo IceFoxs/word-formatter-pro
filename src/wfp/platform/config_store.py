@@ -90,15 +90,65 @@ def save_ui_preferences(prefs: dict) -> Path:
     return path
 
 
+def load_theme_id() -> str:
+    """当前主题 id（如 ``light_snow``）；旧的 ``light`` / ``dark`` 值原样返回，由 UI 层兼容解析。"""
+    value = str(load_ui_preferences().get("theme", "") or "").strip().lower()
+    return value or "light"
+
+
+def save_theme_id(theme_id: str) -> Path:
+    prefs = load_ui_preferences()
+    prefs["theme"] = str(theme_id or "").strip().lower() or "light"
+    return save_ui_preferences(prefs)
+
+
+def load_theme_for_mode(mode: str) -> str:
+    """返回某模式（light/dark）上次使用的主题 id；未记录时回退为该模式别名。"""
+    normalized = "dark" if str(mode or "").strip().lower() == "dark" else "light"
+    by_mode = load_ui_preferences().get("theme_by_mode")
+    if isinstance(by_mode, dict):
+        value = str(by_mode.get(normalized, "") or "").strip().lower()
+        if value:
+            return value
+    return normalized
+
+
+def save_theme_for_mode(theme_id: str) -> Path:
+    """保存当前主题，并记住该模式（浅/深）最近使用的主题，供顶栏按钮来回切换。"""
+    raw = str(theme_id or "").strip().lower() or "light"
+    mode = "dark" if raw == "dark" or raw.startswith("dark") else "light"
+    prefs = load_ui_preferences()
+    by_mode = prefs.get("theme_by_mode")
+    by_mode = dict(by_mode) if isinstance(by_mode, dict) else {}
+    by_mode[mode] = raw
+    prefs["theme_by_mode"] = by_mode
+    prefs["theme"] = raw
+    return save_ui_preferences(prefs)
+
+
 def load_theme_mode() -> str:
-    mode = str(load_ui_preferences().get("theme", "")).strip().lower()
-    return mode if mode in ("light", "dark") else "light"
+    """兼容旧接口：当前主题属于浅色还是深色。"""
+    raw = load_theme_id()
+    return "dark" if raw == "dark" or raw.startswith("dark") else "light"
 
 
 def save_theme_mode(mode: str) -> Path:
+    """兼容旧接口：按模式保存默认主题（light / dark）。"""
     normalized = "dark" if str(mode or "").strip().lower() == "dark" else "light"
+    return save_theme_for_mode(normalized)
+
+
+def load_nav_collapsed(default: bool = False) -> bool:
+    """主界面左侧导航栏是否处于收起状态。"""
+    value = load_ui_preferences().get("nav_collapsed", default)
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("1", "true", "yes", "on")
+
+
+def save_nav_collapsed(collapsed: bool) -> Path:
     prefs = load_ui_preferences()
-    prefs["theme"] = normalized
+    prefs["nav_collapsed"] = bool(collapsed)
     return save_ui_preferences(prefs)
 
 

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer
-from PySide6.QtGui import QFontDatabase, QGuiApplication, QIcon
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QFontDatabase, QGuiApplication, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -18,6 +20,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPlainTextEdit,
     QProgressBar,
@@ -25,6 +28,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -36,7 +40,9 @@ from ..platform.config_store import load_initial_config
 from ..platform.fonts import FontResolver
 from ..platform.paths import unique_output_path
 from ..version import APP_TITLE, __version__
+from .app_log import app_log
 from .help_text import build_help_text, warning_message
+from .nav_sidebar import NavSidebar
 from .params_panel import ParamsPanel
 from .template_dialog import SettingsDialog
 from .update_manager import UpdateManager
@@ -44,16 +50,27 @@ from .theme import (
     apply_theme,
     apply_window_theme,
     asset_path,
+    normalize_theme_id,
     normalize_theme_mode,
     render_svg_pixmap,
+    theme_display_name,
+    theme_mode,
     tokens_for,
 )
 from .widgets import (
+    FILE_DETAIL_ROLE,
+    FILE_MESSAGE_ROLE,
+    FILE_OUTPUT_ROLE,
+    FILE_PATH_ROLE,
+    FILE_STATUS_ROLE,
+    FILE_STATUS_TEXT,
     CardFrame,
     ElidedLabel,
-    PlaceholderListWidget,
+    FileTableWidget,
+    MenuButton,
     WinWindowControls,
     WindowRoot,
+    file_detail_text,
 )
 from .worker import FormatWorker
 
@@ -81,8 +98,18 @@ class MainWindow(QMainWindow):
         self._session_output_dir: Optional[Path] = None
 
         self._configure_geometry()
+        # 合并高频刷新：窗口 resize / 侧栏收起展开后的布局与原生标题栏贴齐，
+        # 都经由单个复用定时器调度，避免连续操作时堆积大量 0ms 回调与重复布局。
+        self._layout_timer = QTimer(self)
+        self._layout_timer.setSingleShot(True)
+        self._layout_timer.setInterval(0)
+        self._layout_timer.timeout.connect(self._apply_splitter_defaults)
+        self._titlebar_timer = QTimer(self)
+        self._titlebar_timer.setSingleShot(True)
+        self._titlebar_timer.setInterval(0)
+        self._titlebar_timer.timeout.connect(self._fill_native_titlebar_area)
         self._build_ui()
-        self.update_manager = UpdateManager(self, log_callback=self.append_log)
+        self.update_manager = UpdateManager(self, log_callback=self.append_app_log)
         self.update_manager.install_finished.connect(self._on_update_install_finished)
         self._refresh_output_dir_label()
         self.panel.apply_config(config)
@@ -113,6 +140,11 @@ class MainWindow(QMainWindow):
         if avail is not None:
             self.move(avail.x() + max(0, (sw - width) // 2), avail.y() + max(0, (sh - height) // 2))
 
+    # 功能模块页面注册表：key -> (标题, 图标)；现有主界面作为首个模块页面
+    MODULE_PAGES = (
+        ("layout", "智能排版", "nav_layout.svg"),
+    )
+
     # ------------------------------------------------------------------ UI construction
     def _build_ui(self) -> None:
         if self._use_native_titlebar:
@@ -128,23 +160,70 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
         root.addWidget(self._build_top_bar())
 
-        body = QWidget(central)
+        # 左侧导航栏 + 右侧模块页面容器：支持收起/展开侧边栏，页面按模块切换
+        workspace = QWidget(central)
+        self.workspace = workspace
+        workspace_layout = QHBoxLayout(workspace)
+        workspace_layout.setContentsMargins(13, 12, 13, 13)
+        workspace_layout.setSpacing(16)
+
+        self.nav_sidebar = NavSidebar(workspace)
+        workspace_layout.addWidget(self.nav_sidebar)
+
+        self.page_stack = QStackedWidget(workspace)
+        self.page_stack.setObjectName("PageStack")
+        workspace_layout.addWidget(self.page_stack, 1)
+
+        # 现有主界面作为第一个功能模块页面：整页一张圆角内容卡（内部卡片融入卡面）
+        body = QFrame(self.page_stack)
+        body.setObjectName("PageSurface")
         self.body = body
         body_layout = QVBoxLayout(body)
-        body_layout.setContentsMargins(13, 12, 13, 13)
+        body_layout.setContentsMargins(12, 12, 12, 12)
         body_layout.setSpacing(0)
         self.splitter = QSplitter(Qt.Orientation.Horizontal, body)
         self.splitter.setChildrenCollapsible(False)
         self.splitter.setHandleWidth(10)
         self.splitter.addWidget(self._build_left_panel())
         self.splitter.addWidget(self._build_right_panel())
-        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(0, 4)
         self.splitter.setStretchFactor(1, 5)
         body_layout.addWidget(self.splitter)
-        root.addWidget(body, 1)
+
+        self._page_indices: dict = {}
+        self._register_module_page("layout", body)
+
+        self.nav_sidebar.itemSelected.connect(self._on_nav_item_selected)
+        self.nav_sidebar.collapsedChanged.connect(self._on_nav_collapsed_changed)
+        self.nav_sidebar.settingsRequested.connect(self._open_settings)
+        self.nav_sidebar.set_current("layout")
+        self.nav_sidebar.set_collapsed(config_store.load_nav_collapsed(), emit=False)
+
+        root.addWidget(workspace, 1)
         self.setCentralWidget(central)
         body.installEventFilter(self)
-        QTimer.singleShot(0, self._apply_splitter_defaults)
+        workspace.installEventFilter(self)
+        self.nav_sidebar.installEventFilter(self)
+        self._layout_timer.start()
+
+    def _register_module_page(self, key: str, widget: QWidget) -> None:
+        """把一个功能模块页面加入页面堆叠，并在左侧导航栏生成对应入口。"""
+        spec = next((item for item in self.MODULE_PAGES if item[0] == key), None)
+        if spec is None:
+            raise KeyError(f"未注册的模块页面：{key!r}")
+        _, title, icon_name = spec
+        index = self.page_stack.addWidget(widget)
+        self._page_indices[key] = index
+        self.nav_sidebar.add_item(key, title, icon_name)
+
+    def _on_nav_item_selected(self, key: str) -> None:
+        index = self._page_indices.get(key)
+        if index is not None:
+            self.page_stack.setCurrentIndex(index)
+
+    def _on_nav_collapsed_changed(self, collapsed: bool) -> None:
+        config_store.save_nav_collapsed(collapsed)
+        self._layout_timer.start()
 
     def _build_top_bar(self) -> QFrame:
         bar = QFrame(self)
@@ -292,7 +371,11 @@ class MainWindow(QMainWindow):
             QEvent.Type.Leave,
         ):
             on_top_bar = obj is getattr(self, "top_bar", None)
-            on_body = obj is getattr(self, "body", None)
+            on_body = obj in (
+                getattr(self, "body", None),
+                getattr(self, "workspace", None),
+                getattr(self, "nav_sidebar", None),
+            )
             if etype == QEvent.Type.Leave:
                 if obj is getattr(self, "_resize_cursor_widget", None):
                     self._apply_resize_cursor(obj, None)
@@ -339,7 +422,7 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         if self._use_native_titlebar:
-            QTimer.singleShot(0, self._fill_native_titlebar_area)
+            self._titlebar_timer.start()
 
     def _toggle_maximized(self) -> None:
         if self.isMaximized() or self.isFullScreen():
@@ -356,7 +439,7 @@ class MainWindow(QMainWindow):
 
     def _build_left_panel(self) -> QWidget:
         left = QWidget(self)
-        left.setMinimumWidth(380)
+        left.setMinimumWidth(440)
         layout = QVBoxLayout(left)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
@@ -395,7 +478,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self._build_output_bar(left))
 
         # ---- start button ----
-        self.start_btn = QPushButton("开始排版", left)
+        self.start_btn = QPushButton("开始处理", left)
         self.start_btn.setObjectName("PrimaryButton")
         self.start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.start_btn.setMinimumHeight(46)
@@ -422,7 +505,7 @@ class MainWindow(QMainWindow):
         log_card.setMinimumHeight(160)
         log_header = QHBoxLayout()
         log_header.setContentsMargins(0, 0, 0, 0)
-        log_title = QLabel("调试日志", log_card)
+        log_title = QLabel("操作日志", log_card)
         log_title.setObjectName("CardHeading")
         log_header.addWidget(log_title)
         log_header.addStretch(1)
@@ -444,42 +527,72 @@ class MainWindow(QMainWindow):
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
-        heading = QLabel("待处理文件列表", card)
+        heading = QLabel("文档处理列表", card)
         heading.setObjectName("CardHeading")
         header.addWidget(heading)
         hint = QLabel("可拖拽文件或文件夹", card)
         hint.setObjectName("CardHint")
         header.addWidget(hint)
         header.addStretch(1)
-        self.count_chip = QLabel("0 个文件", card)
-        self.count_chip.setObjectName("CountChip")
-        header.addWidget(self.count_chip)
         card.body.addLayout(header)
 
-        self.file_list = PlaceholderListWidget("可以拖拽文件或文件夹到这里", card)
-        self.file_list.setMinimumHeight(96)
+        # 文件操作栏：「添加文件」合并了文件/文件夹两种方式（下拉菜单）
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(6)
+        self.add_files_btn = MenuButton("添加文件", card)
+        self.add_files_btn.setObjectName("AccentButton")
+        self.add_files_btn.setToolTip("添加文件或文件夹到待处理列表")
+        self._add_menu = QMenu(self.add_files_btn)
+        self._act_add_files = self._add_menu.addAction("添加文件…")
+        self._act_add_files.triggered.connect(lambda _=False: self._add_files())
+        self._act_add_folder = self._add_menu.addAction("添加文件夹…")
+        self._act_add_folder.triggered.connect(lambda _=False: self._add_folder())
+        self.add_files_btn.setMenu(self._add_menu)
+
+        self.remove_files_btn = QPushButton("移除文件", card)
+        self.remove_files_btn.setToolTip("移除选中的文件")
+        self.remove_files_btn.clicked.connect(self._remove_files)
+        self.clear_list_btn = QPushButton("清空列表", card)
+        self.clear_list_btn.setToolTip("清空整个文件列表")
+        self.clear_list_btn.clicked.connect(self._clear_list)
+        for btn in (self.add_files_btn, self.remove_files_btn, self.clear_list_btn):
+            btn.setMinimumHeight(30)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            actions.addWidget(btn)
+        actions.addStretch(1)
+
+        self.reveal_file_btn = QPushButton("定位原文档", card)
+        self.reveal_file_btn.setObjectName("LinkButton")
+        self.reveal_file_btn.setMinimumHeight(28)
+        self.reveal_file_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.reveal_file_btn.setToolTip("在文件管理器中显示选中的原文档")
+        self.reveal_file_btn.clicked.connect(self._reveal_selected_source)
+        actions.addWidget(self.reveal_file_btn)
+        card.body.addLayout(actions)
+
+        # 文件计数胶囊放在操作按钮下方
+        self.count_chip = QLabel("0 个文件", card)
+        self.count_chip.setObjectName("CountChip")
+        self.count_chip.setFixedHeight(22)
+        count_row = QHBoxLayout()
+        count_row.setContentsMargins(0, 0, 0, 0)
+        count_row.setSpacing(0)
+        count_row.addWidget(self.count_chip)
+        count_row.addStretch(1)
+        card.body.addLayout(count_row)
+
+        self.file_list = FileTableWidget("可以拖拽文件或文件夹到这里", card)
+        self.file_list.setObjectName("FileTable")
+        self.file_list.setMinimumHeight(120)
         self.file_list.filesDropped.connect(self._add_paths)
+        self.file_list.itemDoubleClicked.connect(self._on_file_double_clicked)
+        self.file_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.file_list.customContextMenuRequested.connect(self._on_file_context_menu)
         card.body.addWidget(self.file_list, 1)
 
-        buttons = QGridLayout()
-        buttons.setContentsMargins(0, 0, 0, 0)
-        buttons.setHorizontalSpacing(8)
-        buttons.setVerticalSpacing(8)
-        specs = [
-            ("添加文件", self._add_files, 0, 0),
-            ("添加文件夹", self._add_folder, 0, 1),
-            ("移除文件", self._remove_files, 1, 0),
-            ("清空列表", self._clear_list, 1, 1),
-        ]
-        for text, slot, r, c in specs:
-            btn = QPushButton(text, card)
-            btn.setMinimumHeight(34)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(slot)
-            buttons.addWidget(btn, r, c)
-        buttons.setColumnStretch(0, 1)
-        buttons.setColumnStretch(1, 1)
-        card.body.addLayout(buttons)
+        self.file_list.itemSelectionChanged.connect(self._update_file_actions)
+        self._update_file_actions()
         return card
 
     def _build_text_page(self) -> QWidget:
@@ -562,7 +675,7 @@ class MainWindow(QMainWindow):
     def _build_right_panel(self) -> QWidget:
         self.panel = ParamsPanel(
             installed_fonts=self.installed_fonts,
-            log_callback=self.append_log,
+            log_callback=self.append_app_log,
             on_help=self._on_help,
             parent=self,
         )
@@ -585,9 +698,17 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ helpers
     def append_log(self, message: str) -> None:
+        """智能排版模块的操作日志（文件、字体检查、输出、处理步骤）。"""
         self.log_view.appendPlainText(str(message))
         scrollbar = self.log_view.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
+
+    def append_app_log(self, message: str) -> None:
+        """软件级运行日志（主题切换、更新检查、参数/模板设置等）。
+
+        与操作日志分开存储，在「设置 → 软件日志」中查看，不写入主界面操作日志框。
+        """
+        app_log.add(str(message))
 
     def _clear_log(self) -> None:
         self.log_view.clear()
@@ -605,27 +726,34 @@ class MainWindow(QMainWindow):
     def _apply_splitter_defaults(self) -> None:
         total = self.splitter.width()
         if total <= 0:
-            total = self.width() - 28
-        left = max(392, int(total * 0.38))
-        left = min(left, max(392, total - 580))
+            sidebar_width = self.nav_sidebar.width() if hasattr(self, "nav_sidebar") else 0
+            total = max(1, self.width() - sidebar_width - 13 * 2 - 12)
+        # 左侧「文档处理列表」功能区加宽（约 44%，最小 460），右侧参数面板保留足够宽度
+        left = max(460, int(total * 0.44))
+        left = min(left, max(460, total - 540))
         self.splitter.setSizes([left, max(1, total - left)])
 
     def _reset_layout(self) -> None:
         self._apply_splitter_defaults()
-        self.append_log("已重置界面布局。")
+        self.append_app_log("已重置界面布局。")
 
     # ------------------------------------------------------------------ settings / theme
-    def _current_theme_mode(self) -> str:
+    def _current_theme_id(self) -> str:
         app = QApplication.instance()
-        return normalize_theme_mode(app.property("wfpTheme") if app is not None else "light")
+        if app is None:
+            return "light"
+        raw = app.property("wfpThemeId") or app.property("wfpTheme") or "light"
+        return normalize_theme_id(raw)
 
-    def _refresh_settings_icon(self, mode: Optional[str] = None) -> None:
+    def _current_theme_mode(self) -> str:
+        return theme_mode(self._current_theme_id())
+
+    def _refresh_settings_icon(self, theme: Optional[str] = None) -> None:
         """Render the gear icon for the given theme, keeping it crisp on HiDPI."""
         button = getattr(self, "settings_btn", None)
         if button is None:
             return
-        target = normalize_theme_mode(mode or self._current_theme_mode())
-        tokens = tokens_for(target)
+        tokens = tokens_for(normalize_theme_id(theme or self._current_theme_id()))
         ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
         icon = QIcon()
         normal = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["text_label"])
@@ -660,30 +788,42 @@ class MainWindow(QMainWindow):
         self._apply_theme_mode(target)
 
     def _apply_theme_mode(self, mode: str) -> None:
+        """切换到指定深浅模式：沿用该模式上次选用的主题（无记录则用默认主题）。"""
+        raw = str(mode or "").strip().lower()
+        target = config_store.load_theme_for_mode(raw) if raw in ("light", "dark") else raw
+        self._apply_theme_id(target)
+
+    def _apply_theme_id(self, theme_id: str) -> None:
+        """应用某个具体主题（浅色/深色共 14 套），并记住当前与同模式上次选择。"""
         app = QApplication.instance()
-        current = self._current_theme_mode()
-        target = normalize_theme_mode(mode)
+        current_id = self._current_theme_id()
+        target = normalize_theme_id(theme_id)
         if app is not None:
             apply_theme(app, target)
-        config_store.save_theme_mode(target)
+        config_store.save_theme_for_mode(target)
+        target_mode = theme_mode(target)
         self.panel.refresh_theme()
         self._refresh_settings_icon(target)
-        self._refresh_theme_icon(target)
+        self._refresh_theme_icon(target_mode)
+        self.nav_sidebar.refresh_theme(target)
         if self.window_controls is not None:
             self.window_controls.refresh_theme()
         self.log_view.viewport().update()
         self.file_list.viewport().update()
         self.update()
-        if target != current:
-            self.append_log(f"已切换为{'深色' if target == 'dark' else '浅色'}模式。")
+        if target != current_id:
+            if target_mode != theme_mode(current_id):
+                self.append_app_log(f"已切换为{'深色' if target_mode == 'dark' else '浅色'}模式。")
+            else:
+                self.append_app_log(f"已切换为「{theme_display_name(target)}」主题。")
 
     def _open_settings(self) -> None:
         dialog = SettingsDialog(
             self.panel.collect_config,
             self.panel.apply_named_template,
-            self.append_log,
-            on_theme_change=self._apply_theme_mode,
-            current_theme_provider=self._current_theme_mode,
+            self.append_app_log,
+            on_theme_change=self._apply_theme_id,
+            current_theme_provider=self._current_theme_id,
             on_show_help=self._show_help_window,
             on_reset_layout=self._reset_layout,
             on_reload_config=self._reload_config_from_disk,
@@ -701,7 +841,7 @@ class MainWindow(QMainWindow):
         if result.success:
             QTimer.singleShot(900, self._quit_for_update)
         else:
-            self.append_log(f"更新失败：{result.message}")
+            self.append_app_log(f"更新失败：{result.message}")
 
     def _quit_for_update(self) -> None:
         app = QApplication.instance()
@@ -740,6 +880,20 @@ class MainWindow(QMainWindow):
     def _update_list_placeholder(self) -> None:
         self.count_chip.setText(f"{self.file_list.count()} 个文件")
         self.file_list.viewport().update()
+        self._update_file_actions()
+
+    def _update_file_actions(self) -> None:
+        """空列表 / 未选中时禁用「移除文件」「清空列表」「定位原文档」。"""
+        remove_btn = getattr(self, "remove_files_btn", None)
+        clear_btn = getattr(self, "clear_list_btn", None)
+        if remove_btn is None or clear_btn is None:
+            return
+        has_selection = bool(self.file_list.selectedItems())
+        remove_btn.setEnabled(has_selection)
+        clear_btn.setEnabled(self.file_list.count() > 0)
+        reveal_btn = getattr(self, "reveal_file_btn", None)
+        if reveal_btn is not None:
+            reveal_btn.setEnabled(has_selection)
 
     def _add_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
@@ -760,10 +914,10 @@ class MainWindow(QMainWindow):
 
     def _remove_files(self) -> None:
         rows = sorted(
-            {self.file_list.row(item) for item in self.file_list.selectedItems()}, reverse=True
+            {item.row() for item in self.file_list.selectedItems()}, reverse=True
         )
         for row in rows:
-            self.file_list.takeItem(row)
+            self.file_list.removeRow(row)
         self._update_list_placeholder()
 
     def _clear_list(self) -> None:
@@ -788,7 +942,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _add_paths(self, paths: List[str]) -> None:
-        existing = {self.file_list.item(i).text() for i in range(self.file_list.count())}
+        existing = {self._row_file_path(i) for i in range(self.file_list.count())}
         added_count = 0
         skipped_dirs = 0
         for path in paths:
@@ -802,12 +956,12 @@ class MainWindow(QMainWindow):
                         if name.lower().endswith(SUPPORTED_FILE_EXTENSIONS):
                             full_path = os.path.join(root, name)
                             if full_path not in existing:
-                                self.file_list.addItem(full_path)
+                                self._append_file_item(full_path)
                                 existing.add(full_path)
                                 added_count += 1
             elif os.path.isfile(path):
                 if path.lower().endswith(SUPPORTED_FILE_EXTENSIONS) and path not in existing:
-                    self.file_list.addItem(path)
+                    self._append_file_item(path)
                     existing.add(path)
                     added_count += 1
         if added_count > 0:
@@ -815,6 +969,224 @@ class MainWindow(QMainWindow):
         if skipped_dirs > 0:
             self.append_log(f"已跳过 {skipped_dirs} 个大文件夹。")
         self._update_list_placeholder()
+
+    def _row_file_path(self, row: int) -> str:
+        item = self.file_list.item(row, 0)
+        if item is None:
+            return ""
+        return str(item.data(FILE_PATH_ROLE) or item.text())
+
+    def _find_file_row(self, path: str) -> int:
+        for row in range(self.file_list.count()):
+            if self._row_file_path(row) == path:
+                return row
+        return -1
+
+    def _append_file_item(self, path: str) -> None:
+        row = self.file_list.rowCount()
+        self.file_list.insertRow(row)
+        display_name = os.path.basename(path.rstrip("/\\")) or path
+        name_item = QTableWidgetItem(display_name)
+        name_item.setData(FILE_PATH_ROLE, path)
+        self.file_list.setItem(row, 0, name_item)
+        status_item = QTableWidgetItem(FILE_STATUS_TEXT["pending"])
+        self.file_list.setItem(row, 1, status_item)
+        self.file_list.setCellWidget(row, 2, self._build_detail_button(path))
+        self._apply_row_state(row, "pending", "", "", "")
+
+    def _build_detail_button(self, path: str) -> QWidget:
+        holder = QWidget(self.file_list)
+        layout = QHBoxLayout(holder)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        btn = QPushButton("详情", holder)
+        btn.setObjectName("LinkButton")
+        btn.setFixedHeight(24)
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setToolTip("查看该文档的处理详情")
+        btn.clicked.connect(lambda _=False, p=path: self._show_file_detail(p))
+        layout.addWidget(btn)
+        return holder
+
+    def _apply_row_state(self, row: int, status: str, output: str, message: str, details=None) -> None:
+        name_item = self.file_list.item(row, 0)
+        if name_item is None:
+            return
+        name_item.setData(FILE_STATUS_ROLE, status)
+        name_item.setData(FILE_OUTPUT_ROLE, output or "")
+        name_item.setData(FILE_MESSAGE_ROLE, message or "")
+        if details is not None:
+            name_item.setData(FILE_DETAIL_ROLE, details)
+        status_item = self.file_list.item(row, 1)
+        if status_item is not None:
+            status_item.setText(FILE_STATUS_TEXT.get(status, status))
+            status_item.setData(FILE_STATUS_ROLE, status)
+        self._update_row_tooltip(row)
+
+    def _update_row_tooltip(self, row: int) -> None:
+        path = self._row_file_path(row)
+        name_item = self.file_list.item(row, 0)
+        if name_item is None:
+            return
+        status = str(name_item.data(FILE_STATUS_ROLE) or "pending")
+        output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
+        message = str(name_item.data(FILE_MESSAGE_ROLE) or "")
+        lines = [f"原文档：{path}"]
+        if output:
+            lines.append(f"输出文件：{output}")
+        if message and status in ("failed", "skipped"):
+            lines.append(f"说明：{message}")
+        lines.append("双击：已完成打开输出 / 其它状态定位原文档；右键更多操作")
+        tip = "\n".join(lines)
+        for col in (0, 1):
+            item = self.file_list.item(row, col)
+            if item is not None:
+                item.setToolTip(tip)
+
+    def _reset_file_states(self) -> None:
+        for row in range(self.file_list.count()):
+            self._apply_row_state(row, "pending", "", "")
+        self.file_list.viewport().update()
+
+    def _on_file_state(self, data: dict) -> None:
+        row = int(data.get("index", -1))
+        if self.file_list.item(row, 0) is None:
+            return
+        status = str(data.get("status") or "pending")
+        output = str(data.get("output") or "")
+        message = str(data.get("message") or "")
+        details = data.get("details")
+        self._apply_row_state(row, status, output, message, None if details is None else str(details))
+        self.file_list.viewport().update()
+
+    # ------------------------------------------------------------------ file open / reveal / details
+    def _open_local_path(self, path: str) -> None:
+        if path:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
+    def _reveal_path(self, path: str) -> None:
+        """在系统文件管理器中显示文件（并选中它）；不存在时打开所在目录。"""
+        if not path:
+            return
+        target = Path(path)
+        if not target.exists():
+            parent = target.parent
+            if parent.exists():
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(parent)))
+            return
+        try:
+            if sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(target)])
+            elif os.name == "nt":
+                subprocess.Popen(["explorer", "/select,", str(target)])
+            else:
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
+        except Exception:  # noqa: BLE001
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(target.parent)))
+
+    def _reveal_selected_source(self) -> None:
+        items = self.file_list.selectedItems()
+        if items:
+            self._reveal_path(self._row_file_path(items[0].row()))
+
+    def _on_file_double_clicked(self, item) -> None:
+        row = item.row() if hasattr(item, "row") else -1
+        name_item = self.file_list.item(row, 0)
+        if name_item is None:
+            return
+        status = str(name_item.data(FILE_STATUS_ROLE) or "pending")
+        output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
+        if status == "success" and output and Path(output).exists():
+            self._open_local_path(output)
+        else:
+            self._reveal_path(self._row_file_path(row))
+
+    def _on_file_context_menu(self, pos) -> None:
+        index = self.file_list.indexAt(pos)
+        if not index.isValid():
+            return
+        row = index.row()
+        selected_rows = {it.row() for it in self.file_list.selectedItems()}
+        if row not in selected_rows:
+            self.file_list.clearSelection()
+            self.file_list.selectRow(row)
+        path = self._row_file_path(row)
+        name_item = self.file_list.item(row, 0)
+        if name_item is None:
+            return
+        output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
+        has_output = bool(output) and Path(output).exists()
+        menu = QMenu(self)
+        act_detail = menu.addAction("查看处理详情…")
+        act_detail.triggered.connect(lambda _=False, p=path: self._show_file_detail(p))
+        menu.addSeparator()
+        act_open = menu.addAction("打开输出文件")
+        act_open.setEnabled(has_output)
+        act_open.triggered.connect(lambda _=False: self._open_local_path(output))
+        act_show_output = menu.addAction("在文件管理器中显示输出")
+        act_show_output.setEnabled(bool(output))
+        act_show_output.triggered.connect(lambda _=False: self._reveal_path(output))
+        menu.addSeparator()
+        act_reveal = menu.addAction("定位原文档位置")
+        act_reveal.triggered.connect(lambda _=False: self._reveal_path(path))
+        act_remove = menu.addAction("从列表移除")
+        act_remove.triggered.connect(lambda _=False: self._remove_files())
+        menu.exec(self.file_list.viewport().mapToGlobal(pos))
+
+    def _show_file_detail(self, path: str) -> None:
+        row = self._find_file_row(path)
+        if row < 0:
+            return
+        name_item = self.file_list.item(row, 0)
+        status = str(name_item.data(FILE_STATUS_ROLE) or "pending")
+        output = str(name_item.data(FILE_OUTPUT_ROLE) or "")
+        message = str(name_item.data(FILE_MESSAGE_ROLE) or "")
+        details = str(name_item.data(FILE_DETAIL_ROLE) or "")
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("处理详情")
+        dialog.resize(640, 540)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(16, 14, 16, 12)
+        layout.setSpacing(8)
+        title = QLabel(os.path.basename(path), dialog)
+        title.setObjectName("DialogTitle")
+        layout.addWidget(title)
+
+        meta_lines = [f"状态：{FILE_STATUS_TEXT.get(status, status)}", f"原文档：{path}"]
+        if output:
+            meta_lines.append(f"输出文件：{output}")
+        if message and status in ("failed", "skipped"):
+            meta_lines.append(f"说明：{message}")
+        meta = QLabel("\n".join(meta_lines), dialog)
+        meta.setObjectName("DialogSubtitle")
+        meta.setWordWrap(True)
+        meta.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(meta)
+
+        viewer = QPlainTextEdit(dialog)
+        viewer.setObjectName("DetailView")
+        viewer.setReadOnly(True)
+        viewer.setPlainText(details or "尚未处理。点击主界面的「开始处理」后，可在此查看该文档的处理细节。")
+        layout.addWidget(viewer, 1)
+
+        bottom = QHBoxLayout()
+        reveal_btn = QPushButton("定位原文档", dialog)
+        reveal_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        reveal_btn.clicked.connect(lambda _=False: self._reveal_path(path))
+        bottom.addWidget(reveal_btn)
+        open_btn = QPushButton("打开输出文件", dialog)
+        open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        open_btn.setEnabled(bool(output) and Path(output).exists())
+        open_btn.clicked.connect(lambda _=False: self._open_local_path(output))
+        bottom.addWidget(open_btn)
+        bottom.addStretch(1)
+        close_btn = QPushButton("关闭", dialog)
+        close_btn.setMinimumWidth(88)
+        close_btn.clicked.connect(dialog.accept)
+        bottom.addWidget(close_btn)
+        layout.addLayout(bottom)
+        dialog.exec()
 
     # ------------------------------------------------------------------ processing
     def _start_processing(self) -> None:
@@ -838,7 +1210,7 @@ class MainWindow(QMainWindow):
         text_content = ""
 
         if active_tab_index == 0:
-            file_list = [self.file_list.item(i).text() for i in range(self.file_list.count())]
+            file_list = [self._row_file_path(i) for i in range(self.file_list.count())]
             if not file_list:
                 QMessageBox.warning(self, "警告", "文件列表为空，请先添加文件！")
                 return
@@ -868,9 +1240,10 @@ class MainWindow(QMainWindow):
         self.append_log(f"输出目录：{output_dir_path}")
         if output_path:
             self.append_log(f"输出文件：{output_path}")
+        self._reset_file_states()
         self.is_processing = True
         self.start_btn.setEnabled(False)
-        self.start_btn.setText("排版中，请稍候...")
+        self.start_btn.setText("处理中，请稍候...")
         self._set_progress(0, "开始处理...")
 
         worker = FormatWorker(
@@ -886,6 +1259,7 @@ class MainWindow(QMainWindow):
         worker.progress.connect(self._set_progress)
         worker.summary.connect(self._on_worker_summary)
         worker.text_done.connect(self._on_worker_text_done)
+        worker.file_state.connect(self._on_file_state)
         worker.error.connect(self._on_worker_error)
         worker.finished.connect(self._restore_after_processing)
         self.worker = worker
@@ -904,18 +1278,18 @@ class MainWindow(QMainWindow):
         self.is_processing = False
         self.worker = None
         self.start_btn.setEnabled(True)
-        self.start_btn.setText("开始排版")
+        self.start_btn.setText("开始处理")
 
     # ------------------------------------------------------------------ close handling
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
         if not self.styleSheet():
-            apply_window_theme(self, self._current_theme_mode())
+            apply_window_theme(self, self._current_theme_id())
         if self._use_native_titlebar:
             central = self.centralWidget()
             if central is not None:
                 central.installEventFilter(self)
-            QTimer.singleShot(0, self._fill_native_titlebar_area)
+            self._titlebar_timer.start()
 
     def closeEvent(self, event):  # noqa: N802
         if self.is_processing:

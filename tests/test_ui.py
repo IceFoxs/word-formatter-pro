@@ -17,6 +17,7 @@ from wfp.platform import config_store as config_store_module
 from wfp.platform import templates as template_store
 from wfp.ui import main_window as mw_module
 from wfp.ui.app import create_app
+from wfp.ui.app_log import app_log
 from wfp.ui.help_text import SEPARATOR_TEXT, build_help_text
 from wfp.ui.main_window import MainWindow
 
@@ -41,6 +42,11 @@ def window(qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(
         mw_module, "load_initial_config", lambda: (config, "测试配置")
     )
+    # 固定初始主题，避免模块级 qapp 读到真实用户配置里的主题导致用例间互相干扰
+    from wfp.ui.theme import apply_theme
+
+    apply_theme(qapp, "light_snow")
+    app_log.clear()
     win = MainWindow()
     yield win
     win.close()
@@ -144,7 +150,8 @@ class TestConfigPanel:
         panel.reset_defaults()
         cfg = panel.collect_config()
         assert cfg == DEFAULT_CONFIG
-        assert "已恢复内置默认配置" in window.log_view.toPlainText()
+        assert "已恢复内置默认配置" in app_log.text()
+        assert "已恢复内置默认配置" not in window.log_view.toPlainText()
 
 
 class TestFileList:
@@ -160,8 +167,10 @@ class TestFileList:
             f.write_text("x", encoding="utf-8")
 
         window._add_paths([str(f1), str(f1), str(f2), str(folder), str(bad)])
-        items = [window.file_list.item(i).text() for i in range(window.file_list.count())]
+        items = [window._row_file_path(i) for i in range(window.file_list.count())]
         assert sorted(items) == sorted([str(f1), str(f2), str(f3)])
+        # 表格第一列显示文件名（完整路径存 role/tooltip）
+        assert {window.file_list.item(i).text() for i in range(window.file_list.count())} == {"a.txt", "b.md", "c.docx"}
         assert window.count_chip.text() == "3 个文件"
 
         # duplicates across calls are ignored
@@ -253,7 +262,7 @@ class TestProcessingFlows:
         assert texts[0] == "测试标题"
         assert "一、总体要求" in texts
         assert window.start_btn.isEnabled() is True
-        assert window.start_btn.text() == "开始排版"
+        assert window.start_btn.text() == "开始处理"
         assert window.progress_bar.value() == 100
         assert any("文档排版成功" in str(info) for info in infos)
 
@@ -498,7 +507,8 @@ class TestTemplateBar:
         assert panel.template_combo.currentData() == "测试模板A"
         assert panel.save_template_btn.text() == "保存模板"
         assert infos and "测试模板A" in infos[0][2]
-        assert "已保存配置模板" in window.log_view.toPlainText()
+        assert "已保存配置模板" in app_log.text()
+        assert "已保存配置模板" not in window.log_view.toPlainText()
 
     def test_save_button_updates_selected_template_without_dialog(self, window, tmp_path, monkeypatch):
         panel = window.panel
@@ -526,7 +536,7 @@ class TestTemplateBar:
         assert saved["normalize_punctuation"] is True
         assert template_store.load_template("方案乙")["margin_top"] == pytest.approx(3.0)
         assert infos and "已更新配置模板" in infos[-1][2]
-        assert "已更新配置模板" in window.log_view.toPlainText()
+        assert "已更新配置模板" in app_log.text()
 
         # 切回占位项后按钮恢复为新建模板
         panel.template_combo.setCurrentIndex(0)
@@ -550,7 +560,8 @@ class TestTemplateBar:
         assert cfg["enable_table_formatting"] is True
         assert cfg["table_smart_align"] is True
         assert panel.entries["table_font"].isEnabled() is True
-        assert "已套用配置模板" in window.log_view.toPlainText()
+        assert "已套用配置模板" in app_log.text()
+        assert "已套用配置模板" not in window.log_view.toPlainText()
         panel.flush_autosave()
         current = __import__("json").loads(
             (tmp_path / "hs-words" / "config.json").read_text(encoding="utf-8")
@@ -621,25 +632,54 @@ class TestTemplateBar:
 
 
 class TestThemeSwitching:
-    def test_static_palette_driven_stylesheet(self, qapp):
-        from wfp.ui.theme import build_palette, build_stylesheet, normalize_theme_mode
+    def test_theme_presets_and_compiled_stylesheet(self, qapp):
+        from PySide6.QtGui import QPalette
 
-        light_qss = build_stylesheet("light")
-        dark_qss = build_stylesheet("dark")
+        from wfp.ui.theme import (
+            THEME_SPECS,
+            build_palette,
+            build_stylesheet,
+            normalize_theme_id,
+            normalize_theme_mode,
+            theme_mode,
+            tokens_for,
+        )
+
+        light_qss = build_stylesheet("light_snow")
+        lilac_qss = build_stylesheet("light_lilac")
+        dark_qss = build_stylesheet("dark_ink")
         assert "@" not in light_qss and "@" not in dark_qss
-        # The stylesheet is shared by both themes; colors come from palette roles.
-        assert light_qss == dark_qss
+        # 14 套主题共用一份样式表，颜色通过 QPalette 角色随主题切换（性能关键）
+        assert light_qss == dark_qss == lilac_qss
         assert "palette(highlight)" in light_qss and "palette(window)" in light_qss
         assert "combobox-popup: 0" in light_qss
-        # The debug log stays a dark console with readable light text in both themes.
-        assert "QPlainTextEdit#LogView {\n    background-color: #0F172A;" in light_qss
-        assert "color: #D7E0EE;" in light_qss
-        assert light_qss.startswith("\nQWidget {\n    color: palette(window-text);\n}")
+        # 排版日志 / 软件日志框跟随主题调色板（浅色浅底深字 / 深色深底浅字）
+        assert "QPlainTextEdit#LogView, QPlainTextEdit#AppLogView {\n    background-color: palette(base);" in light_qss
+        assert "color: palette(text);" in light_qss
         assert "font-family" not in light_qss.split("QWidget {", 1)[1][:120]
         assert "* {" not in light_qss
 
+        # 14 套内置主题：7 浅 + 7 深，tokens 键完整一致
+        assert len(THEME_SPECS) == 14
+        assert sum(1 for spec in THEME_SPECS if spec["mode"] == "light") == 7
+        assert sum(1 for spec in THEME_SPECS if spec["mode"] == "dark") == 7
+        base_keys = set(tokens_for("light_snow"))
+        for spec in THEME_SPECS:
+            assert set(tokens_for(spec["id"])) == base_keys
+        ids = [spec["id"] for spec in THEME_SPECS]
+        assert len(set(ids)) == 14
+        # 兼容旧别名
+        assert normalize_theme_id("light") == "light_snow"
+        assert normalize_theme_id("dark") == "dark_ink"
+        assert theme_mode("light_lilac") == "light" and theme_mode("dark_dusk") == "dark"
+
         light_palette = build_palette("light")
         dark_palette = build_palette("dark")
+        # tooltip 跟随主题：颜色由该主题的墨色/浮层色派生（浅深主题各自不同）
+        assert light_palette.color(QPalette.ColorRole.ToolTipBase).name().lower() == tokens_for("light_snow")["tooltip_bg"].lower()
+        assert light_palette.color(QPalette.ColorRole.ToolTipText).name().lower() == tokens_for("light_snow")["tooltip_text"].lower()
+        assert dark_palette.color(QPalette.ColorRole.ToolTipBase).name().lower() == tokens_for("dark_ink")["tooltip_bg"].lower()
+        assert tokens_for("light_snow")["tooltip_bg"] != tokens_for("dark_ink")["tooltip_bg"]
         assert light_palette.window().color().name() == "#f2f5fa"
         assert dark_palette.window().color().name() == "#0e1524"
         assert light_palette.highlight().color().name() == "#2563eb"
@@ -653,38 +693,41 @@ class TestThemeSwitching:
 
         window.show()
         QApplication.processEvents()
-        from PySide6.QtCore import Qt
-
         assert window.windowFlags() & Qt.WindowType.FramelessWindowHint
         dialog = SettingsDialog(
             window.panel.collect_config,
             window.panel.apply_named_template,
             window.append_log,
-            on_theme_change=window._apply_theme_mode,
-            current_theme_provider=window._current_theme_mode,
+            on_theme_change=window._apply_theme_id,
+            current_theme_provider=window._current_theme_id,
             on_show_help=window._show_help_window,
             on_reset_layout=window._reset_layout,
             parent=window,
         )
         dialog.show()
-        assert dialog.theme_combo.currentData() == "light"
+        gallery = dialog.theme_gallery
+        assert gallery.current_theme() == "light_snow"
         window_sheet = window.styleSheet()
-        dialog_sheet = dialog.styleSheet()
         assert window_sheet and "palette(" in window_sheet
-        assert qapp.styleSheet() == ""
+        # QToolTip 独立顶层弹窗需应用级样式表；颜色走 palette 角色随主题切换
+        app_sheet = qapp.styleSheet()
+        assert "QToolTip" in app_sheet and "palette(" in app_sheet
 
-        # Switching themes must not re-apply any stylesheet (only palette + polish).
+        # 性能约束：切换主题不重建样式表，只换调色板 + 轻量 re-polish
         swapped = []
-        monkeypatch.setattr(window, "setStyleSheet", lambda s: swapped.append(s))
-        monkeypatch.setattr(dialog, "setStyleSheet", lambda s: swapped.append(s))
+        monkeypatch.setattr(window, "setStyleSheet", lambda sheet: swapped.append(sheet))
+        monkeypatch.setattr(dialog, "setStyleSheet", lambda sheet: swapped.append(sheet))
 
-        dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("dark"))
+        # 点击外观画廊里的深色主题：换调色板并保存
+        gallery.button("dark_ink").click()
+        QApplication.processEvents()
         assert qapp.property("wfpTheme") == "dark"
+        assert qapp.property("wfpThemeId") == "dark_ink"
         assert swapped == []
         assert window.styleSheet() == window_sheet
-        assert dialog.styleSheet() == dialog_sheet
-        assert qapp.styleSheet() == ""
-        # 主窗口为透明无边框圆角窗口（Window 角色透明），其内容跟随应用调色板
+        # 对话框挂在主窗口下，继承主窗口样式表，无需重复设置
+        assert dialog.styleSheet() == ""
+        assert qapp.styleSheet() == app_sheet
         assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#0e1524"
         assert window.palette().color(QPalette.ColorRole.AlternateBase).name() == "#172133"
         assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#0e1524"
@@ -692,26 +735,46 @@ class TestThemeSwitching:
             assert qapp.styleHints().colorScheme() == Qt.ColorScheme.Dark
         prefs = tmp_path / "hs-words" / "ui.json"
         assert prefs.is_file()
-        assert __import__("json").loads(prefs.read_text(encoding="utf-8"))["theme"] == "dark"
-        assert "已切换为深色模式" in window.log_view.toPlainText()
+        data = __import__("json").loads(prefs.read_text(encoding="utf-8"))
+        assert data["theme"] == "dark_ink"
+        assert data["theme_by_mode"]["dark"] == "dark_ink"
+        assert "已切换为深色模式" in app_log.text()
+        assert "已切换为深色模式" not in window.log_view.toPlainText()
+        assert gallery.current_theme() == "dark_ink"
 
-        dialog.theme_combo.setCurrentIndex(dialog.theme_combo.findData("light"))
+        # 切回默认浅色主题
+        gallery.button("light_snow").click()
+        QApplication.processEvents()
         assert qapp.property("wfpTheme") == "light"
-        assert swapped == []
-        assert qapp.styleSheet() == ""
+        assert qapp.property("wfpThemeId") == "light_snow"
+        assert qapp.styleSheet() == app_sheet
         assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f2f5fa"
         assert window.palette().color(QPalette.ColorRole.AlternateBase).name() == "#ffffff"
         assert dialog.palette().color(QPalette.ColorRole.Window).name() == "#f2f5fa"
         if qapp.styleHints().colorScheme() != Qt.ColorScheme.Unknown:
             assert qapp.styleHints().colorScheme() == Qt.ColorScheme.Light
-        assert __import__("json").loads(prefs.read_text(encoding="utf-8"))["theme"] == "light"
+        data = __import__("json").loads(prefs.read_text(encoding="utf-8"))
+        assert data["theme"] == "light_snow"
+        assert "已切换为浅色模式" in app_log.text()
+
+        # 同模式内换色系（丁香）：仅主题变化，日志提示主题名
+        gallery.button("light_lilac").click()
+        QApplication.processEvents()
+        assert qapp.property("wfpTheme") == "light"
+        assert qapp.property("wfpThemeId") == "light_lilac"
+        assert qapp.palette().color(QPalette.ColorRole.Window).name() == "#f2f0f8"
+        data = __import__("json").loads(prefs.read_text(encoding="utf-8"))
+        assert data["theme"] == "light_lilac"
+        assert data["theme_by_mode"]["light"] == "light_lilac"
+        assert "已切换为「丁香 Lilac」主题" in app_log.text()
+        assert "丁香" not in window.log_view.toPlainText()
         dialog.close()
 
     def test_top_bar_keeps_settings_and_theme_entries(self, window, monkeypatch):
         from PySide6.QtWidgets import QPushButton
 
-        texts = [b.text() for b in window.findChildren(QPushButton)]
-        assert "设置" not in texts  # settings is now an icon-only button
+        texts = [b.text() for b in window.top_bar.findChildren(QPushButton)]
+        assert "设置" not in texts  # 顶栏设置入口为纯图标按钮（导航栏底部另有文字入口）
         assert "使用说明" not in texts
         assert "重置布局" not in texts
 
@@ -974,35 +1037,416 @@ class TestWheelSafeCombos:
         assert combo.currentIndex() == before
         assert event.isAccepted() is False
 
-    def test_theme_combo_is_wheel_safe(self, window):
-        from PySide6.QtCore import QPoint, QPointF, Qt
-        from PySide6.QtGui import QWheelEvent
+    def test_theme_picker_is_gallery_not_combo(self, window):
         from wfp.ui.template_dialog import SettingsDialog
-        from wfp.ui.widgets import WheelSafeComboBox
 
         dialog = SettingsDialog(
             window.panel.collect_config,
             window.panel.apply_named_template,
             window.append_log,
-            on_theme_change=window._apply_theme_mode,
-            current_theme_provider=window._current_theme_mode,
+            on_theme_change=window._apply_theme_id,
+            current_theme_provider=window._current_theme_id,
             parent=window,
         )
         dialog.show()
-        combo = dialog.theme_combo
-        assert isinstance(combo, WheelSafeComboBox)
-        before = combo.currentIndex()
-        event = QWheelEvent(
-            QPointF(5, 5),
-            QPointF(5, 5),
-            QPoint(0, 0),
-            QPoint(0, -120),
-            Qt.MouseButton.NoButton,
-            Qt.KeyboardModifier.NoModifier,
-            Qt.ScrollPhase.NoScrollPhase,
-            False,
-        )
-        QApplication.sendEvent(combo, event)
-        assert combo.currentIndex() == before
-        assert event.isAccepted() is False
+        assert not hasattr(dialog, "theme_combo")
+        buttons = dialog.theme_gallery.buttons()
+        assert len(buttons) == 14
+        assert dialog.theme_gallery.button("light_snow") is not None
+        assert dialog.theme_gallery.button("dark_lamplight") is not None
         dialog.close()
+
+class TestNavSidebar:
+    def test_sidebar_and_layout_module_page(self, window):
+        from wfp.ui.nav_sidebar import NavSidebar
+
+        assert isinstance(window.nav_sidebar, NavSidebar)
+        assert window.nav_sidebar.parentWidget() is window.workspace
+        # 导航栏位于主内容区左侧：当前只有「智能排版」一个模块
+        assert window.nav_sidebar.keys() == ["layout"]
+        button = window.nav_sidebar.item_button("layout")
+        assert button is not None
+        assert button.title == "智能排版"
+        assert button.isChecked() is True
+        assert window.nav_sidebar.current_key() == "layout"
+        # 现有主界面（splitter 含左右面板）作为第一个模块页面
+        assert window.page_stack.currentWidget() is window.body
+        assert window.splitter.parentWidget() is window.body
+        assert window.splitter.count() == 2
+
+    def test_sidebar_collapse_and_expand(self, window, qapp):
+        from wfp.ui.nav_sidebar import NAV_COLLAPSED_WIDTH, NAV_EXPANDED_WIDTH
+
+        window.show()
+        qapp.processEvents()
+        assert window.nav_sidebar.collapsed is False
+        assert window.nav_sidebar.width() == NAV_EXPANDED_WIDTH
+        assert window.nav_sidebar.toggle_btn.toolTip() == "收起侧边栏"
+        button = window.nav_sidebar.item_button("layout")
+        assert button.text() == "智能排版"
+
+        window.nav_sidebar.toggle_btn.click()
+        qapp.processEvents()
+        assert window.nav_sidebar.collapsed is True
+        assert window.nav_sidebar.width() == NAV_COLLAPSED_WIDTH
+        assert window.nav_sidebar.toggle_btn.toolTip() == "展开侧边栏"
+        assert button.text() == ""
+        assert button.toolTip() == "智能排版"
+        assert window.nav_sidebar.settings_btn.text() == ""
+        # 收起状态持久化到 ui.json
+        prefs = config_store_module.load_ui_preferences()
+        assert prefs.get("nav_collapsed") is True
+
+        window.nav_sidebar.toggle_btn.click()
+        qapp.processEvents()
+        assert window.nav_sidebar.collapsed is False
+        assert window.nav_sidebar.width() == NAV_EXPANDED_WIDTH
+        assert button.text() == "智能排版"
+        assert window.nav_sidebar.settings_btn.text() == "设置"
+        assert config_store_module.load_ui_preferences().get("nav_collapsed") is False
+
+    def test_sidebar_switches_module_pages(self, window, monkeypatch, qapp):
+        from PySide6.QtWidgets import QLabel
+
+        monkeypatch.setattr(
+            mw_module.MainWindow,
+            "MODULE_PAGES",
+            MainWindow.MODULE_PAGES + (("demo", "示例模块", "nav_layout.svg"),),
+        )
+        placeholder = QLabel("示例模块页面")
+        window._register_module_page("demo", placeholder)
+        assert window.nav_sidebar.keys() == ["layout", "demo"]
+        assert window.page_stack.count() == 2
+
+        window.nav_sidebar.item_button("demo").click()
+        qapp.processEvents()
+        assert window.page_stack.currentWidget() is placeholder
+        assert window.nav_sidebar.current_key() == "demo"
+
+        window.nav_sidebar.item_button("layout").click()
+        qapp.processEvents()
+        assert window.page_stack.currentWidget() is window.body
+        assert window.nav_sidebar.current_key() == "layout"
+
+    def test_sidebar_collapsed_state_persists_across_windows(self, window, qapp):
+        from wfp.ui.nav_sidebar import NAV_COLLAPSED_WIDTH
+
+        config_store_module.save_nav_collapsed(True)
+        second = MainWindow()
+        try:
+            assert second.nav_sidebar.collapsed is True
+            assert second.nav_sidebar.width() == NAV_COLLAPSED_WIDTH
+            assert second.nav_sidebar.item_button("layout").text() == ""
+            # 初始化恢复状态不应反向写入偏好
+            assert config_store_module.load_ui_preferences().get("nav_collapsed") is True
+        finally:
+            second.close()
+            qapp.processEvents()
+
+    def test_sidebar_footer_settings_entry(self, window, monkeypatch, qapp):
+        sidebar = window.nav_sidebar
+        btn = sidebar.settings_btn
+        assert btn is not None
+        assert btn.text() == "设置"
+        assert btn.isCheckable() is False
+        assert btn.toolTip().startswith("设置")
+
+        window.show()
+        qapp.processEvents()
+        module_btn = sidebar.item_button("layout")
+        assert (
+            btn.mapTo(sidebar, btn.rect().topLeft()).y()
+            > module_btn.mapTo(sidebar, module_btn.rect().bottomLeft()).y()
+        )
+
+        calls = {}
+
+        class FakeDialog:
+            def __init__(self, *args, **kwargs):
+                calls["opened"] = True
+
+            def exec(self):
+                return 0
+
+        monkeypatch.setattr(mw_module, "SettingsDialog", FakeDialog)
+        fired = []
+        sidebar.settingsRequested.connect(lambda: fired.append(True))
+        btn.click()
+        qapp.processEvents()
+        assert fired == [True]
+        assert calls.get("opened") is True
+
+    def test_sidebar_icons_follow_theme_switch(self, window, qapp):
+        window.nav_sidebar.refresh_theme("light")
+        light_icon = window.nav_sidebar.item_button("layout").icon().pixmap(20, 20)
+        assert not light_icon.isNull()
+        assert not window.nav_sidebar.toggle_btn.icon().isNull()
+        assert window.nav_sidebar.item_button("layout").accessibleName() == "智能排版"
+        # 切到深色后图标重渲染不报错且仍有效
+        window._apply_theme_mode("dark")
+        qapp.processEvents()
+        assert not window.nav_sidebar.item_button("layout").icon().isNull()
+        window._apply_theme_mode("light")
+        qapp.processEvents()
+
+
+class TestAppLogSeparation:
+    """操作日志（智能排版模块）与软件日志（设置 → 软件日志）互不混流。"""
+
+    def test_layout_log_title_and_separation(self, window, qapp):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QLabel
+
+        labels = [lbl.text() for lbl in window.findChildren(QLabel)]
+        assert "操作日志" in labels
+        assert "排版日志" not in labels and "调试日志" not in labels
+
+        window.append_log("处理第 1 个文件")
+        window.append_app_log("已重置界面布局。")
+        qapp.processEvents()
+        assert "处理第 1 个文件" in window.log_view.toPlainText()
+        assert "已重置界面布局" not in window.log_view.toPlainText()
+        assert "已重置界面布局" in app_log.text()
+        assert "处理第 1 个文件" not in app_log.text()
+
+    def test_settings_app_log_page_shows_copy_and_clear(self, window, qapp):
+        from wfp.ui.template_dialog import SettingsDialog
+
+        app_log.add("测试软件日志 A")
+        app_log.add("测试软件日志 B")
+        dialog = SettingsDialog(
+            window.panel.collect_config,
+            window.panel.apply_named_template,
+            window.append_app_log,
+            on_theme_change=window._apply_theme_id,
+            current_theme_provider=window._current_theme_id,
+            parent=window,
+        )
+        dialog.show()
+        qapp.processEvents()
+        assert dialog._page_indices["logs"] == dialog.stack.count() - 2  # about 之前
+        text = dialog.app_log_view.toPlainText()
+        assert "测试软件日志 A" in text and "测试软件日志 B" in text
+        # 主界面排版日志不受影响
+        assert "测试软件日志 A" not in window.log_view.toPlainText()
+
+        dialog.app_log_copy_btn.click()
+        assert QApplication.clipboard().text() == app_log.text()
+
+        dialog.app_log_clear_btn.click()
+        qapp.processEvents()
+        assert app_log.text() == ""
+        assert dialog.app_log_view.toPlainText() == ""
+
+        # 新写入的软件日志实时刷新到页面
+        window._apply_theme_id("dark_ink")
+        qapp.processEvents()
+        assert "已切换为深色模式" in dialog.app_log_view.toPlainText()
+        dialog.close()
+
+
+class TestBubbleTooltip:
+    """自绘气泡 tooltip：深色圆角气泡 + 指向箭头，颜色跟随主题。"""
+
+    def test_when_bubble_tooltip_is_used(self):
+        from wfp.ui.tooltip import should_use_bubble_tooltip
+
+        assert should_use_bubble_tooltip("收起侧边栏") is True
+        assert should_use_bubble_tooltip("设置（主题、配置模板与常用操作）") is True
+        assert should_use_bubble_tooltip("") is False
+        assert should_use_bubble_tooltip("   ") is False
+        assert should_use_bubble_tooltip("x" * 121) is False
+        # HTML / 富文本提示继续使用系统 tooltip
+        assert should_use_bubble_tooltip("<b>大段说明</b>") is False
+
+    def test_bubble_position_arrow_and_theme_colors(self, window, qapp):
+        from PySide6.QtCore import QPoint
+        from wfp.ui import tooltip as tip_module
+
+        window.show()
+        qapp.processEvents()
+        btn = window.nav_sidebar.toggle_btn
+        tip_module.show_bubble_tooltip(btn, "收起侧边栏")
+        qapp.processEvents()
+        bubble = tip_module._instance
+        try:
+            assert bubble is not None and bubble.isVisible()
+            assert bubble.size().width() > bubble.size().height() - 20
+            # 默认在锚点下方弹出，箭头朝上指向按钮
+            assert bubble._arrow_up is True
+            anchor_global = btn.mapToGlobal(QPoint(0, 0))
+            assert bubble.x() >= 0 and bubble.y() > anchor_global.y() + btn.height()
+            # 箭头尖端 x 落在按钮水平范围内（居中）
+            assert anchor_global.x() <= bubble.x() + bubble._arrow_cx <= anchor_global.x() + btn.width()
+
+            # 颜色跟随当前主题（浅色主题气泡 = 该主题墨色派生）
+            from wfp.ui.theme import current_theme_id, tokens_for
+
+            tokens = tokens_for(current_theme_id())
+            assert tokens["tooltip_bg"].lower() in (tokens_for("light_snow")["tooltip_bg"].lower())
+            # 切换深色主题后气泡配色随之改变
+            window._apply_theme_id("dark_ink")
+            qapp.processEvents()
+            dark_tokens = tokens_for(current_theme_id())
+            assert dark_tokens["tooltip_bg"].lower() == tokens_for("dark_ink")["tooltip_bg"].lower()
+            assert dark_tokens["tooltip_bg"] != tokens_for("light_snow")["tooltip_bg"]
+        finally:
+            if bubble is not None:
+                bubble.hide()
+            qapp.processEvents()
+
+    def test_tooltip_event_is_intercepted_for_short_hints(self, window, qapp):
+        from PySide6.QtCore import QPoint
+        from PySide6.QtGui import QHelpEvent
+        from wfp.ui import tooltip as tip_module
+
+        window.show()
+        qapp.processEvents()
+        btn = window.nav_sidebar.toggle_btn
+        assert btn.toolTip() == "收起侧边栏"
+        event = QHelpEvent(
+            QHelpEvent.Type.ToolTip, QPoint(4, 4), btn.mapToGlobal(QPoint(4, 4))
+        )
+        consumed = QApplication.sendEvent(btn, event)
+        qapp.processEvents()
+        assert consumed is True
+        bubble = tip_module._instance
+        assert bubble is not None and bubble.isVisible()
+        assert bubble._text == "收起侧边栏"
+        bubble.hide()
+        qapp.processEvents()
+
+        # 长文本/富文本不拦截，回退系统 tooltip（自定义气泡保持隐藏）
+        btn.setToolTip("<b>" + "说明" * 80 + "</b>")
+        event2 = QHelpEvent(
+            QHelpEvent.Type.ToolTip, QPoint(4, 4), btn.mapToGlobal(QPoint(4, 4))
+        )
+        QApplication.sendEvent(btn, event2)
+        qapp.processEvents()
+        assert bubble.isVisible() is False
+        btn.setToolTip("收起侧边栏")
+
+
+class TestFileActionBar:
+    def test_file_actions_single_row_and_menu(self, window, qapp, tmp_path, monkeypatch):
+        window.show()
+        qapp.processEvents()
+        buttons = (window.add_files_btn, window.remove_files_btn, window.clear_list_btn)
+        # 三个操作整合到同一行，位于列表上方
+        centers = {b.mapTo(window, b.rect().center()).y() for b in buttons}
+        assert max(centers) - min(centers) <= 2
+        list_top = window.file_list.mapTo(window, window.file_list.rect().topLeft()).y()
+        assert all(b.mapTo(window, b.rect().bottomLeft()).y() < list_top for b in buttons)
+
+        # 「添加文件 / 添加文件夹」已合并为一个下拉菜单按钮
+        assert not hasattr(window, "add_folder_btn")
+        menu = window.add_files_btn.menu()
+        assert menu is not None
+        action_labels = [a.text() for a in menu.actions()]
+        assert action_labels == ["添加文件…", "添加文件夹…"]
+        called = []
+        monkeypatch.setattr(window, "_add_files", lambda: called.append("files"))
+        monkeypatch.setattr(window, "_add_folder", lambda: called.append("folder"))
+        menu.actions()[0].trigger()
+        menu.actions()[1].trigger()
+        assert called == ["files", "folder"]
+
+        # 空列表：移除 / 清空 / 定位原文档禁用
+        assert window.remove_files_btn.isEnabled() is False
+        assert window.clear_list_btn.isEnabled() is False
+        assert window.reveal_file_btn.isEnabled() is False
+
+        f1 = tmp_path / "one.txt"
+        f1.write_text("a", encoding="utf-8")
+        window._add_paths([str(f1)])
+        qapp.processEvents()
+        assert window.clear_list_btn.isEnabled() is True
+        assert window.remove_files_btn.isEnabled() is False
+        assert window.reveal_file_btn.isEnabled() is False
+
+        window.file_list.item(0).setSelected(True)
+        qapp.processEvents()
+        assert window.remove_files_btn.isEnabled() is True
+        assert window.reveal_file_btn.isEnabled() is True
+
+        window.clear_list_btn.click()
+        qapp.processEvents()
+        assert window.file_list.count() == 0
+        assert window.clear_list_btn.isEnabled() is False
+        assert window.remove_files_btn.isEnabled() is False
+        assert window.reveal_file_btn.isEnabled() is False
+
+
+class TestFileStatusList:
+    """文件列表展示处理状态、输出位置，并支持定位原文档 / 打开输出。"""
+
+    def test_initial_status_and_double_click_reveals_source(self, window, qapp, tmp_path, monkeypatch):
+        from wfp.ui import main_window as mw
+        from wfp.ui.widgets import FILE_STATUS_ROLE
+
+        f1 = tmp_path / "report.txt"
+        f1.write_text("x", encoding="utf-8")
+        window._add_paths([str(f1)])
+        item = window.file_list.item(0)
+        assert item.data(FILE_STATUS_ROLE) == "pending"
+        assert "原文档：" in item.toolTip()
+
+        revealed = []
+        monkeypatch.setattr(window, "_reveal_path", lambda p: revealed.append(p))
+        window._on_file_double_clicked(item)
+        assert revealed == [str(f1)]
+        monkeypatch.undo()
+
+        # 真实实现：调用系统文件管理器定位原文档
+        popen_calls = []
+        monkeypatch.setattr(mw.subprocess, "Popen", lambda *a, **k: popen_calls.append(a))
+        monkeypatch.setattr(mw.sys, "platform", "darwin")
+        window._reveal_path(str(f1))
+        assert popen_calls, "expected file manager launched for existing file"
+
+    def test_file_state_updates_item_and_opens_output(self, window, qapp, tmp_path, monkeypatch):
+        from PySide6.QtWidgets import QMessageBox
+        from wfp.ui.widgets import FILE_MESSAGE_ROLE, FILE_OUTPUT_ROLE, FILE_STATUS_ROLE
+
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok))
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+        f1 = tmp_path / "doc.txt"
+        f1.write_text("标题\n\n正文", encoding="utf-8")
+        window._add_paths([str(f1)])
+        window._start_processing()
+        assert _wait_until(lambda: not window.is_processing), "worker did not finish"
+        qapp.processEvents()
+
+        item = window.file_list.item(0)
+        assert item.data(FILE_STATUS_ROLE) == "success"
+        output = str(item.data(FILE_OUTPUT_ROLE) or "")
+        assert output and output.endswith(".docx")
+        assert os.path.exists(output)
+        assert "输出文件：" in item.toolTip()
+        # 逐文件处理细节被记录下来（详情对话框展示）
+        from wfp.ui.widgets import FILE_DETAIL_ROLE
+
+        details = str(item.data(FILE_DETAIL_ROLE) or "")
+        assert "开始处理文件" in details and output in details
+        # 表格列：文档(文件名+说明) / 状态 / 操作(详情按钮)
+        assert window.file_list.columnCount() == 3
+        assert window._row_file_path(0) == str(f1)
+        assert item.text() == "doc.txt"
+        assert window.file_list.item(0, 1).text() == "已完成"
+        assert window.file_list.cellWidget(0, 2) is not None
+
+        # 完成后双击 -> 打开输出文件
+        opened = []
+        monkeypatch.setattr(window, "_open_local_path", lambda p: opened.append(p))
+        window._on_file_double_clicked(item)
+        assert opened == [output]
+
+        # 失败状态写入并展示
+        window._on_file_state({"index": 0, "status": "failed", "message": "模拟失败原因"})
+        assert item.data(FILE_STATUS_ROLE) == "failed"
+        assert item.data(FILE_MESSAGE_ROLE) == "模拟失败原因"
+        assert "模拟失败原因" in item.toolTip()
+        # 再次开始处理会重置为待处理
+        window._reset_file_states()
+        assert item.data(FILE_STATUS_ROLE) == "pending"
+        assert item.data(FILE_OUTPUT_ROLE) == ""

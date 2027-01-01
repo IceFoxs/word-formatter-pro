@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import os
 from typing import List, Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPalette, QPen, QPolygonF, QTextOption
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette, QPen, QPolygonF, QTextOption
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
     QComboBox,
     QFrame,
+    QHeaderView,
+    QStyle,
+    QStyledItemDelegate,
+    QTableWidget,
+    QTableWidgetItem,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -321,11 +327,11 @@ class WindowRoot(QWidget):
         self._radius = float(radius)
 
     def paintEvent(self, event):  # noqa: N802 (Qt naming)
-        from .theme import current_theme_mode, tokens_for
+        from .theme import current_theme_id, tokens_for
 
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        tokens = tokens_for(current_theme_mode())
+        tokens = tokens_for(current_theme_id())
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         painter.setPen(QPen(QColor(tokens.get("border", "#E3E9F2")), 1.0))
         painter.setBrush(QColor(tokens.get("app_bg", "#F2F5FA")))
@@ -441,3 +447,269 @@ class WinWindowControls(QWidget):
     def refresh_theme(self) -> None:
         for button in (self.min_btn, self.max_btn, self.close_btn):
             button.update()
+
+
+# ---- queued-file table roles (shared with MainWindow) ----
+FILE_PATH_ROLE = int(Qt.ItemDataRole.UserRole) + 10
+FILE_STATUS_ROLE = int(Qt.ItemDataRole.UserRole) + 1
+FILE_OUTPUT_ROLE = int(Qt.ItemDataRole.UserRole) + 2
+FILE_MESSAGE_ROLE = int(Qt.ItemDataRole.UserRole) + 3
+FILE_DETAIL_ROLE = int(Qt.ItemDataRole.UserRole) + 4
+
+FILE_STATUS_TEXT = {
+    "pending": "待处理",
+    "running": "处理中…",
+    "success": "已完成",
+    "skipped": "已跳过",
+    "failed": "失败",
+}
+
+FILE_TABLE_COLUMNS = ("文档", "状态", "操作")
+
+
+def _is_dark_theme(tokens: dict) -> bool:
+    bg = QColor(tokens.get("app_bg", "#FFFFFF"))
+    if not bg.isValid():
+        return False
+    return (0.299 * bg.red() + 0.587 * bg.green() + 0.114 * bg.blue()) < 140
+
+
+def _status_accent(status: str, tokens: dict) -> str:
+    dark = _is_dark_theme(tokens)
+    if status == "success":
+        return "#4ADE80" if dark else "#16A34A"
+    if status == "failed":
+        return "#F87171" if dark else QColor(tokens.get("danger", "#DC2626")).name()
+    if status == "skipped":
+        return "#FBBF24" if dark else "#D97706"
+    if status == "running":
+        return tokens.get("primary", "#2563EB")
+    return tokens.get("text_faint", "#94A3B8")
+
+
+def _shorten_path(path: str) -> str:
+    home = os.path.expanduser("~")
+    if home and path.startswith(home):
+        return "~" + path[len(home):]
+    return path
+
+
+def file_detail_text(status: str, path: str, output: str, message: str) -> str:
+    """Short text for the 「输出 / 说明」 column (full paths live in tooltip & detail dialog)."""
+    if status == "success" and output:
+        return f"输出 · {os.path.basename(output)}"
+    if status == "failed":
+        return message or "查看详情"
+    if status == "skipped":
+        return message or "旧格式文件"
+    if status == "running":
+        return "正在处理…"
+    folder = os.path.dirname(path) if path else ""
+    return f"原文件 · {_shorten_path(folder)}" if folder else ""
+
+
+class FileNameDelegate(QStyledItemDelegate):
+    """Paints the 文档 column as two lines: file name + output/说明 hint."""
+
+    def paint(self, painter: QPainter, option, index) -> None:  # noqa: N802
+        from .theme import current_theme_id, tokens_for
+
+        tokens = tokens_for(current_theme_id())
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+
+        rect = QRectF(option.rect)
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        hovered = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        if selected:
+            painter.fillRect(rect, QColor(148, 163, 184, 56))
+        elif hovered:
+            painter.fillRect(rect, QColor(148, 163, 184, 36))
+
+        name = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
+        status = str(index.data(FILE_STATUS_ROLE) or "pending")
+        path = str(index.data(FILE_PATH_ROLE) or "")
+        output = str(index.data(FILE_OUTPUT_ROLE) or "")
+        message = str(index.data(FILE_MESSAGE_ROLE) or "")
+        detail = file_detail_text(status, path, output, message)
+
+        title_font = QFont(option.font)
+        title_font.setPixelSize(13)
+        title_font.setWeight(QFont.Weight.DemiBold)
+        small_font = QFont(option.font)
+        small_font.setPixelSize(11)
+        fm_title = QFontMetrics(title_font)
+        fm_small = QFontMetrics(small_font)
+
+        left = rect.left() + 10.0
+        width = max(20.0, rect.width() - 18.0)
+        title_rect = QRectF(left, rect.top() + 6.0, width, fm_title.height() + 2)
+        painter.setPen(QColor(tokens.get("text_strong", "#0F172A")))
+        painter.setFont(title_font)
+        elided_name = fm_title.elidedText(name, Qt.TextElideMode.ElideMiddle, int(title_rect.width()))
+        painter.drawText(title_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), elided_name)
+
+        detail_color = QColor(tokens.get("text_muted", "#64748B"))
+        if status in ("success", "failed", "skipped"):
+            detail_color = QColor(_status_accent(status, tokens))
+            detail_color.setAlpha(215)
+        detail_rect = QRectF(left, rect.top() + 26.0, width, fm_small.height() + 2)
+        painter.setPen(detail_color)
+        painter.setFont(small_font)
+        elided_detail = fm_small.elidedText(detail, Qt.TextElideMode.ElideMiddle, int(detail_rect.width()))
+        painter.drawText(detail_rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), elided_detail)
+        painter.restore()
+
+
+class FileStatusDelegate(QStyledItemDelegate):
+    """Paints the status column as a colored pill (待处理 / 处理中 / 已完成 …)."""
+
+    def paint(self, painter: QPainter, option, index) -> None:  # noqa: N802
+        from .theme import current_theme_id, tokens_for
+
+        tokens = tokens_for(current_theme_id())
+        status = str(index.data(FILE_STATUS_ROLE) or "pending")
+        text = FILE_STATUS_TEXT.get(status, status)
+        accent = QColor(_status_accent(status, tokens))
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        font = QFont(option.font)
+        font.setPixelSize(11)
+        font.setWeight(QFont.Weight.DemiBold)
+        fm = QFontMetrics(font)
+        w = float(fm.horizontalAdvance(text) + 16)
+        h = float(fm.height() + 5)
+        rect = QRectF(option.rect.left() + 2.0, option.rect.center().y() - h / 2.0 + 0.5, w, h)
+        bg = QColor(accent)
+        bg.setAlpha(54 if _is_dark_theme(tokens) else 34)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(bg)
+        painter.drawRoundedRect(rect, h / 2.0, h / 2.0)
+        painter.setPen(accent)
+        painter.setFont(font)
+        painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
+        painter.restore()
+
+
+class FileTableWidget(QTableWidget):
+    """Queued-file table: 文档 | 状态 | 输出 / 说明 | 操作（详情按钮）。
+
+    Keeps a tiny compatibility surface for the old list widget (``count()``,
+    ``item(row)``, ``clear()``) so existing call sites stay simple.
+    """
+
+    filesDropped = Signal(list)
+
+    def __init__(self, placeholder: str = "", parent: Optional[QWidget] = None):
+        super().__init__(0, len(FILE_TABLE_COLUMNS), parent)
+        self._placeholder = placeholder
+        self.setHorizontalHeaderLabels(list(FILE_TABLE_COLUMNS))
+        self.verticalHeader().setVisible(False)
+        self.verticalHeader().setDefaultSectionSize(52)
+        header = self.horizontalHeader()
+        header.setHighlightSections(False)
+        header.setSectionsClickable(False)
+        header.setFixedHeight(28)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
+        self.setColumnWidth(1, 70)
+        self.setColumnWidth(2, 60)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setShowGrid(False)
+        self.setWordWrap(False)
+        self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setAlternatingRowColors(False)
+        self.setMouseTracking(True)
+        self.setAcceptDrops(True)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DropOnly)
+        self.setItemDelegateForColumn(0, FileNameDelegate(self))
+        self.setItemDelegateForColumn(1, FileStatusDelegate(self))
+
+    # ---- thin compatibility with QListWidget-style call sites
+    def count(self) -> int:
+        return self.rowCount()
+
+    def item(self, row: int, column: int = 0):
+        return super().item(row, column)
+
+    def clear(self) -> None:  # noqa: D401 - keep header labels, drop rows only
+        self.setRowCount(0)
+
+    def set_placeholder(self, text: str) -> None:
+        self._placeholder = text
+        self.viewport().update()
+
+    # ---- painting (placeholder when empty)
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self.rowCount() == 0 and self._placeholder:
+            painter = QPainter(self.viewport())
+            painter.setPen(self.palette().placeholderText().color())
+            font = painter.font()
+            font.setPointSizeF(max(11.0, font.pointSizeF()))
+            painter.setFont(font)
+            option = QTextOption()
+            option.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+            rect = self.viewport().rect().adjusted(24, 24, -24, -24)
+            painter.drawText(rect, self._placeholder, option)
+            painter.end()
+
+    # ---- drag & drop of local files / folders
+    def _has_local_files(self, event) -> bool:
+        mime = event.mimeData()
+        if not mime or not mime.hasUrls():
+            return False
+        return any(url.isLocalFile() for url in mime.urls())
+
+    def dragEnterEvent(self, event) -> None:  # noqa: N802
+        if self._has_local_files(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802
+        if self._has_local_files(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:  # noqa: N802
+        if not self._has_local_files(event):
+            event.ignore()
+            return
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        event.acceptProposedAction()
+        if paths:
+            self.filesDropped.emit(paths)
+
+
+class MenuButton(QPushButton):
+    """Push button with a dropdown menu; paints a theme-aware chevron on the right."""
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self.menu() is None:
+            return
+        from .theme import current_theme_id, tokens_for
+
+        tokens = tokens_for(current_theme_id())
+        color = QColor(tokens.get("primary", "#2563EB"))
+        if not self.isEnabled():
+            color = QColor(tokens.get("text_faint", "#94A3B8"))
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        pen = QPen(color, 1.7)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        cx = self.width() - 13.0
+        cy = self.height() / 2.0 - 1.2
+        painter.drawLine(QPointF(cx - 3.4, cy), QPointF(cx, cy + 3.2))
+        painter.drawLine(QPointF(cx, cy + 3.2), QPointF(cx + 3.4, cy))
+        painter.end()

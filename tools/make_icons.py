@@ -163,6 +163,36 @@ NAV_ICON_SVGS = {
   <path d="M5.5 12.5L12 19l6.5-6.5"/>
 </svg>
 """,
+    "nav_log.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="4.2" y="3.6" width="15.6" height="16.8" rx="2.4"/>
+  <path d="M8 8.4h8M8 12h8M8 15.6h5"/>
+</svg>
+""",
+    "nav_appearance.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <path d="M12 3.2a8.8 8.8 0 1 0 0 17.6c1.05 0 1.8-.8 1.8-1.78 0-.52-.2-.95-.52-1.28-.32-.35-.5-.78-.5-1.25 0-.95.78-1.72 1.73-1.72h2.05a4.25 4.25 0 0 0 4.24-4.25C20.8 6.42 16.85 3.2 12 3.2z"/>
+  <circle cx="7.6" cy="11.6" r="1.05" fill="#000000" stroke="none"/>
+  <circle cx="10.6" cy="7.6" r="1.05" fill="#000000" stroke="none"/>
+  <circle cx="15.2" cy="8.4" r="1.05" fill="#000000" stroke="none"/>
+</svg>
+""",
+    # 主界面左侧导航：「智能排版」模块图标与侧栏收起/展开图标
+    "nav_layout.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="4.5" y="3.5" width="15" height="17" rx="2.4"/>
+  <path d="M8 8.5h8M8 12h8M8 15.5h4.6"/>
+</svg>
+""",
+    "nav_collapse.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/>
+  <path d="M9.5 4.5v15"/>
+  <path d="M17.8 9.2L14.5 12l3.3 2.8"/>
+</svg>
+""",
+    "nav_expand.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+  <rect x="3.5" y="4.5" width="17" height="15" rx="2.4"/>
+  <path d="M9.5 4.5v15"/>
+  <path d="M13.5 9.2L16.8 12l-3.3 2.8"/>
+</svg>
+""",
     # 顶栏主题切换按钮:彩色 SVG 原色渲染(不随主题染色)
     "theme_sun.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
   <circle cx="12" cy="12" r="4.6" fill="#FBBF24"/>
