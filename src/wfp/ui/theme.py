@@ -1392,9 +1392,216 @@ def _apply_macos_titlebar(window: QWidget, bg_hex: str, mode: str = "light") -> 
                     ctypes.c_ulong(int(style) | full_size_content),
                 )
             _install_macos_style_guard(ns_window)
+            _install_macos_transparency_guard(ns_window)
+            _align_macos_traffic_lights(ns_window)
         _objc_send(ns_window, "invalidateShadow", restype=ctypes.c_void_p)
     except Exception:
         pass
+
+
+# 原生红黄绿按钮在窗口坐标（左上角原点）中的目标位置：
+# 水平与 WorkBuddy 顶栏一致（第一颗按钮留白 27pt，与侧边栏开关间距 52pt），
+# 垂直居中到 44pt 顶栏内 32pt 按钮的垂直中心（y=21pt）。
+_MACOS_TRAFFIC_LIGHT_X = 27.0
+_MACOS_TRAFFIC_LIGHT_CENTER_Y = 21.0
+
+
+def _align_macos_traffic_lights(
+    ns_window,
+    *,
+    x: float = _MACOS_TRAFFIC_LIGHT_X,
+    center_y: float = _MACOS_TRAFFIC_LIGHT_CENTER_Y,
+) -> None:
+    """把原生红黄绿按钮对齐到自绘顶栏的垂直中心与 WorkBuddy 的水平起点。
+
+    系统默认把按钮放在标题栏左上角（y≈14）且紧贴左边（x≈7），与自绘顶栏
+    的按钮不同行也不同列；AppKit 在窗口缩放、切换样式或进出全屏后会重置
+    按钮位置，因此每次布局变化后都需要重新调用。全屏（无标题栏）时跳过。
+    """
+    if _native_platform() != "cocoa" or not ns_window:
+        return
+    try:
+        import ctypes
+        import platform
+
+        lib = _objc_bindings()
+        sel = lib.sel_registerName
+        sel.restype = ctypes.c_void_p
+        sel.argtypes = [ctypes.c_char_p]
+
+        style = _objc_send(ns_window, "styleMask", restype=ctypes.c_ulong) or 0
+        if int(style) & _NS_FULL_SCREEN_STYLE_MASK:
+            return
+
+        class _NSRect(ctypes.Structure):
+            _fields_ = [
+                ("x", ctypes.c_double),
+                ("y", ctypes.c_double),
+                ("w", ctypes.c_double),
+                ("h", ctypes.c_double),
+            ]
+
+        class _NSPoint(ctypes.Structure):
+            _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+        use_stret = platform.machine() == "x86_64" and hasattr(
+            lib, "objc_msgSend_stret"
+        )
+
+        def rect0(obj, selector: bytes) -> _NSRect:
+            out = _NSRect()
+            if use_stret:
+                fn = ctypes.CFUNCTYPE(
+                    None,
+                    ctypes.POINTER(_NSRect),
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                )(("objc_msgSend_stret", lib))
+                fn(ctypes.byref(out), ctypes.c_void_p(int(obj)), sel(selector))
+            else:
+                fn = ctypes.CFUNCTYPE(
+                    _NSRect, ctypes.c_void_p, ctypes.c_void_p
+                )(("objc_msgSend", lib))
+                out = fn(ctypes.c_void_p(int(obj)), sel(selector))
+            return out
+
+        def rect_in_window(obj) -> _NSRect:
+            bounds = rect0(obj, b"bounds")
+            out = _NSRect()
+            if use_stret:
+                fn = ctypes.CFUNCTYPE(
+                    None,
+                    ctypes.POINTER(_NSRect),
+                    ctypes.c_void_p,
+                    ctypes.c_void_p,
+                    _NSRect,
+                    ctypes.c_void_p,
+                )(("objc_msgSend_stret", lib))
+                fn(
+                    ctypes.byref(out),
+                    ctypes.c_void_p(int(obj)),
+                    sel(b"convertRect:toView:"),
+                    bounds,
+                    None,
+                )
+            else:
+                fn = ctypes.CFUNCTYPE(
+                    _NSRect, ctypes.c_void_p, ctypes.c_void_p, _NSRect, ctypes.c_void_p
+                )(("objc_msgSend", lib))
+                out = fn(
+                    ctypes.c_void_p(int(obj)), sel(b"convertRect:toView:"), bounds, None
+                )
+            return out
+
+        standard_button = ctypes.CFUNCTYPE(
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long
+        )(("objc_msgSend", lib))
+        buttons = []
+        for index in range(3):
+            found = standard_button(
+                ctypes.c_void_p(int(ns_window)), sel(b"standardWindowButton:"), index
+            )
+            if not found:
+                return
+            buttons.append(found)
+
+        window_rect = rect0(ns_window, b"frame")
+        if window_rect.h <= 0:
+            return
+        close_rect = rect_in_window(buttons[0])
+        current_center_y = (
+            window_rect.h - close_rect.y - close_rect.h + close_rect.h / 2.0
+        )
+        dx = x - close_rect.x
+        dy = center_y - current_center_y
+        if abs(dx) < 0.01 and abs(dy) < 0.01:
+            return
+
+        superview_fn = ctypes.CFUNCTYPE(
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+        )(("objc_msgSend", lib))
+        flipped_fn = ctypes.CFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)(
+            ("objc_msgSend", lib)
+        )
+        set_origin = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, _NSPoint)(
+            ("objc_msgSend", lib)
+        )
+        for button in buttons:
+            frame = rect0(button, b"frame")
+            superview = superview_fn(
+                ctypes.c_void_p(int(button)), sel(b"superview")
+            )
+            if not superview:
+                continue
+            flipped = flipped_fn(ctypes.c_void_p(int(superview)), sel(b"isFlipped"))
+            # 非翻转坐标系（原点在左下）中向下移动需要减小 y
+            new_y = frame.y + (dy if flipped else -dy)
+            set_origin(
+                ctypes.c_void_p(int(button)),
+                sel(b"setFrameOrigin:"),
+                _NSPoint(frame.x + dx, new_y),
+            )
+    except Exception:
+        pass
+
+
+def macos_titlebar_needs_refresh(window: QWidget) -> bool:
+    """macOS：一体化标题栏的透明属性被系统重置。
+
+    退出原生全屏后 AppKit/Qt 会把 ``titlebarAppearsTransparent`` 重置为 NO
+    （styleMask 由 _install_macos_style_guard 保住了 fullSizeContentView，
+    所以只看样式位发现不了）；此时系统用默认不透明标题栏盖住窗口顶部
+    28pt，自绘顶栏的侧边栏开关与右侧按钮被挡住，只露出底部一条边。
+    """
+    if _native_platform() != "cocoa" or not window.property("wfpTitlebarUnified"):
+        return False
+    try:
+        import ctypes
+
+        view = int(window.winId())
+        if not view:
+            return False
+        ns_window = _objc_send(view, "window")
+        if not ns_window:
+            return False
+        style = _objc_send(ns_window, "styleMask", restype=ctypes.c_ulong) or 0
+        if int(style) & _NS_FULL_SCREEN_STYLE_MASK:
+            return False
+        return not bool(
+            _objc_send(ns_window, "titlebarAppearsTransparent", restype=ctypes.c_bool)
+        )
+    except Exception:
+        return False
+
+
+def refresh_macos_titlebar(window: QWidget, theme: str = "light") -> None:
+    """只重设一体化标题栏的原生属性（不改样式表），恢复透明标题栏与按钮对齐。"""
+    if _native_platform() != "cocoa" or not window.property("wfpTitlebarUnified"):
+        return
+    try:
+        theme_id = normalize_theme_id(theme)
+        mode = normalize_theme_mode(theme_id)
+        bg_hex, _fg = _titlebar_colors(window, theme_id)
+        _apply_macos_titlebar(window, bg_hex, mode)
+    except Exception:
+        pass
+
+
+def align_macos_traffic_lights(window: QWidget) -> bool:
+    """重新对齐一体化标题栏主窗口的原生红黄绿按钮；全屏或非 macOS 时跳过。"""
+    if _native_platform() != "cocoa" or not window.property("wfpTitlebarUnified"):
+        return False
+    try:
+        view = int(window.winId())
+        if not view:
+            return False
+        ns_window = _objc_send(view, "window")
+        if not ns_window:
+            return False
+        _align_macos_traffic_lights(ns_window)
+        return True
+    except Exception:
+        return False
 
 
 def macos_unified_titlebar_lost(window: QWidget) -> bool:
@@ -1416,6 +1623,30 @@ def macos_unified_titlebar_lost(window: QWidget) -> bool:
             return False
         style = _objc_send(ns_window, "styleMask", restype=ctypes.c_ulong) or 0
         return not (int(style) & (1 << 15))
+    except Exception:
+        return False
+
+
+def macos_window_is_fullscreen(window: QWidget) -> bool:
+    """macOS：窗口是否处于原生全屏（styleMask 含 fullscreen 位）。
+
+    ``QWidget.isFullScreen()`` 在系统原生全屏切换过程中会滞后于窗口实际
+    样式；记录 / 恢复普通窗口几何时需同时参考原生样式位，避免把全屏尺寸
+    误当成普通窗口尺寸保存。
+    """
+    if _native_platform() != "cocoa":
+        return False
+    try:
+        import ctypes
+
+        view = int(window.winId())
+        if not view:
+            return False
+        ns_window = _objc_send(view, "window")
+        if not ns_window:
+            return False
+        style = _objc_send(ns_window, "styleMask", restype=ctypes.c_ulong) or 0
+        return bool(int(style) & (1 << 14))
     except Exception:
         return False
 
@@ -1471,6 +1702,59 @@ def _install_macos_style_guard(ns_window) -> None:
             ):
                 value |= _NS_FULL_SIZE_CONTENT_STYLE_MASK
             guard["orig"](self_ptr, sel_ptr, value)
+
+        callback = imp_type(hook)
+        guard["orig"] = imp_type(old_imp)
+        guard["callback"] = callback
+        lib.method_setImplementation(method, ctypes.cast(callback, ctypes.c_void_p))
+        guard["installed"] = True
+    except Exception:
+        pass
+
+
+_TRANSPARENCY_GUARD = {"installed": False, "target": None, "orig": None, "callback": None}
+
+
+def _install_macos_transparency_guard(ns_window) -> None:
+    """让主窗口始终保持透明标题栏（titlebarAppearsTransparent = YES）。
+
+    退出原生全屏后 AppKit / Qt 会把主窗口的 titlebarAppearsTransparent 重置为 NO，
+    系统随即用默认不透明标题栏盖住窗口顶部 28pt，自绘顶栏的侧边栏开关与
+    右侧按钮被挡住（只露出底部一条边）。这里对目标 NSWindow 的
+    ``setTitlebarAppearsTransparent:`` 做透传加固：目标窗口恒为 YES，
+    其他窗口（对话框等）原样透传。
+    """
+    if _native_platform() != "cocoa":
+        return
+    try:
+        import ctypes
+
+        lib = _objc_bindings()
+        lib.class_getInstanceMethod.restype = ctypes.c_void_p
+        lib.class_getInstanceMethod.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.method_getImplementation.restype = ctypes.c_void_p
+        lib.method_getImplementation.argtypes = [ctypes.c_void_p]
+        lib.method_setImplementation.restype = ctypes.c_void_p
+        lib.method_setImplementation.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        lib.object_getClass.restype = ctypes.c_void_p
+        lib.object_getClass.argtypes = [ctypes.c_void_p]
+
+        guard = _TRANSPARENCY_GUARD
+        guard["target"] = int(ns_window)
+        if guard["installed"]:
+            return
+        cls = lib.object_getClass(ctypes.c_void_p(int(ns_window)))
+        selector = lib.sel_registerName(b"setTitlebarAppearsTransparent:")
+        method = lib.class_getInstanceMethod(cls, selector)
+        if not method:
+            return
+        old_imp = lib.method_getImplementation(method)
+        imp_type = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool)
+
+        def hook(self_ptr, sel_ptr, flag):
+            if int(self_ptr) == guard["target"]:
+                flag = True
+            guard["orig"](self_ptr, sel_ptr, flag)
 
         callback = imp_type(hook)
         guard["orig"] = imp_type(old_imp)

@@ -1381,13 +1381,86 @@ class TestThemeSwitching:
         window._fill_native_titlebar_area()
         assert central.geometry() == QRect(0, 0, window.width(), window.height())
 
+        # 原生全屏切换过程中 Qt 的 isFullScreen() 会滞后：窗口已铺满屏幕但 Qt
+        # 仍报告非全屏时，不能把全屏尺寸记录成普通窗口尺寸，否则退出全屏会把
+        # 这个尺寸还原回去，窗口突然变成铺满屏幕的大窗口
+        saved = QRect(120, 70, 720, 480)
+        window._windowed_geometry = saved
+        window._restoring_fullscreen = False
+        monkeypatch.setattr(main_window_module, "macos_window_is_fullscreen", lambda _w: True)
+        window.resize(900, 600)
+        central.setGeometry(0, 28, 900, 600)
+        window._fill_native_titlebar_area()
+        assert window._windowed_geometry == saved
+        monkeypatch.setattr(main_window_module, "macos_window_is_fullscreen", lambda _w: False)
+        window.resize(720, 480)
+        central.setGeometry(0, 28, 720, 480)
+        window._fill_native_titlebar_area()
+        assert window._windowed_geometry == window.geometry()
+        window._windowed_geometry = None
+
         # 全屏时系统红黄绿按钮隐藏，侧边栏开关自动贴到最左侧；退出全屏恢复留白
         monkeypatch.setattr(window, "isFullScreen", lambda: True)
         window._sync_top_bar_margins()
         assert window._top_bar_layout.contentsMargins().left() == 12
         monkeypatch.setattr(window, "isFullScreen", lambda: False)
         window._sync_top_bar_margins()
-        assert window._top_bar_layout.contentsMargins().left() == 84
+        assert window._top_bar_layout.contentsMargins().left() == 123
+
+        # 全屏切换时边距平滑过渡：不是瞬跳，动画结束后回到目标值
+        from PySide6.QtTest import QTest
+
+        window.show()
+        window._top_bar_layout.setContentsMargins(12, 0, 12, 0)
+        window._sync_top_bar_margins(animate=True)
+        assert window._margin_anim is not None
+        assert window._top_bar_margin_animating()
+        QTest.qWait(80)
+        mid = window._top_bar_layout.contentsMargins().left()
+        assert 12 <= mid < 123
+        QTest.qWait(320)
+        assert window._top_bar_layout.contentsMargins().left() == 123
+        assert not window._top_bar_margin_animating()
+
+        # 动画进行中布局刷新不会把中间值瞬跳到终值
+        window._top_bar_layout.setContentsMargins(12, 0, 12, 0)
+        window._sync_top_bar_margins(animate=True)
+        QTest.qWait(60)
+        mid = window._top_bar_layout.contentsMargins().left()
+        window._fill_native_titlebar_area()
+        assert window._top_bar_layout.contentsMargins().left() == mid
+        QTest.qWait(320)
+        assert window._top_bar_layout.contentsMargins().left() == 123
+
+        # 退出全屏过渡期间：Qt 的 isFullScreen() 仍为 True，但窗口已缩回普通尺寸
+        # （不再铺满屏幕）。此时应按普通窗口布局：侧边栏按钮滑回 123，中心控件
+        # 贴齐窗口顶部而不是被挤到 y=28。
+        monkeypatch.setattr(window, "isFullScreen", lambda: True)
+        window._restoring_fullscreen = False
+        window._fs_covered = True
+        window._top_bar_layout.setContentsMargins(12, 0, 12, 0)
+        window.resize(720, 480)
+        window._fs_covered = True
+        central.setGeometry(0, 28, 720, 452)
+        assert window._in_fullscreen_layout() is False
+        window._fill_native_titlebar_area()
+        assert central.geometry() == QRect(0, 0, window.width(), window.height())
+        QTest.qWait(60)
+        assert window._top_bar_layout.contentsMargins().left() > 12
+        QTest.qWait(320)
+        assert window._top_bar_layout.contentsMargins().left() == 123
+
+        # 进入全屏过渡（窗口已铺满屏幕但 Qt 仍报非全屏）同样提前按全屏布局
+        monkeypatch.setattr(window, "isFullScreen", lambda: False)
+        window._fs_covered = True
+        window._window_covers_screen = lambda: True  # 模拟窗口已铺满整屏
+        assert window._in_fullscreen_layout() is True
+        window._sync_top_bar_margins(animate=True)
+        QTest.qWait(360)
+        assert window._top_bar_layout.contentsMargins().left() == 12
+        del window._window_covers_screen
+        window._fs_covered = False
+        window._top_bar_layout.setContentsMargins(123, 0, 12, 0)
 
         # 退出全屏时恢复缓存的普通窗口几何，避免窗口每次缩小一个标题栏高度
         target = QRect(120, 80, 1300, 860)
