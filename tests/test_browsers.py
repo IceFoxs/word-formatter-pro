@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import plistlib
 
 from wfp.platform import browsers
@@ -110,7 +111,9 @@ class TestWindowsDetection:
         assert browsers._windows_default_browser_id("VivaldiHTM.123") == "vivaldi"
         assert browsers._windows_default_browser_id("UnknownHTML") is None
         assert browsers._windows_default_browser_id("") is None
-        assert browsers._windows_default_browser_id(None) is None
+        if os.name != "nt":
+            # 非 Windows 下不读取注册表，None 直接视为未识别
+            assert browsers._windows_default_browser_id(None) is None
 
 
 class TestLinuxAndHelpers:

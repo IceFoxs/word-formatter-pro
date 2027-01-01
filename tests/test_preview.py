@@ -95,16 +95,25 @@ class TestPreviewHelpers:
 
 class TestPreviewPageBuilder:
     def test_build_preview_html_embeds_document_and_title(self, tmp_path):
-        target = tmp_path / '示例 "文档".docx'
+        target = tmp_path / "示例 & 文档.docx"
         payload = b"fake-docx-payload"
         target.write_bytes(payload)
         page = pd.build_preview_html(str(target))
         encoded = base64.b64encode(payload).decode("ascii")
         assert f'window.__wfpDocxBase64 = "{encoded}"' in page
         assert "renderBuffer(bytes.buffer)" in page
-        assert "示例 &quot;文档&quot;.docx" in page
+        assert "<title>示例 &amp; 文档.docx</title>" in page
+        assert 'window.__wfpDocxName = "示例 & 文档.docx"' in page
         # 注入内容位于 </body> 之前，确保 wfpPreview 已定义后再启动渲染
         assert page.rfind("renderBuffer(bytes.buffer)") < page.rfind("</body>")
+
+    def test_js_string_escapes_script_breakouts(self):
+        # 文件名可能包含引号或 </script>，必须安全嵌入内联脚本
+        escaped = pd._js_string('a"b</script>.docx')
+        assert escaped.startswith('"') and escaped.endswith('"')
+        assert '\\"' in escaped
+        assert "</script>" not in escaped
+        assert "<\\/script>" in escaped
 
     def test_build_preview_html_reports_missing_assets(self, tmp_path, monkeypatch):
         target = tmp_path / "demo.docx"
