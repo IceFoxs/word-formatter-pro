@@ -195,6 +195,31 @@ QPushButton#TabButton:checked {
     background: @tab_active_bg;
     color: @tab_active_text;
 }
+/* 设置 → 常规 → 语言：分段选择器（English / 简体中文 / 繁體中文） */
+QWidget#LanguageSegmented {
+    background: @tab_track;
+    border-radius: 10px;
+}
+QPushButton#LanguageSegment {
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 4px 14px;
+    color: @tab_text;
+    font-size: 13px;
+    font-weight: 600;
+}
+QPushButton#LanguageSegment:hover {
+    background: transparent;
+    color: @tab_hover_text;
+}
+QPushButton#LanguageSegment:pressed {
+    background: transparent;
+}
+QPushButton#LanguageSegment:checked {
+    background: @tab_active_bg;
+    color: @tab_active_text;
+}
 
 /* ---------------- buttons ---------------- */
 QPushButton {

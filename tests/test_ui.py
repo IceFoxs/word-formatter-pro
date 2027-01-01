@@ -1531,11 +1531,11 @@ class TestNavSidebar:
 
         assert isinstance(window.nav_sidebar, NavSidebar)
         assert window.nav_sidebar.parentWidget() is window.workspace
-        # 导航栏位于主内容区左侧：当前只有「智能排版」一个模块
+        # 导航栏位于主内容区左侧：当前只有「文档排版」一个模块
         assert window.nav_sidebar.keys() == ["layout"]
         button = window.nav_sidebar.item_button("layout")
         assert button is not None
-        assert button.title == "智能排版"
+        assert button.title == "文档排版"
         assert button.isChecked() is True
         assert window.nav_sidebar.current_key() == "layout"
         # 现有主界面（splitter 含左右面板）作为第一个模块页面
@@ -1574,15 +1574,18 @@ class TestNavSidebar:
         assert window.sidebar_toggle_btn.parentWidget() is not window.nav_sidebar
         assert window.nav_sidebar.toggle_btn.toolTip() == "收起侧边栏"
         button = window.nav_sidebar.item_button("layout")
-        assert button.text() == "智能排版"
+        assert button.text() == "文档排版"
 
         window.nav_sidebar.toggle_btn.click()
         qapp.processEvents()
         assert window.nav_sidebar.collapsed is True
-        assert window.nav_sidebar.width() == NAV_COLLAPSED_WIDTH
+        # 收起后侧边栏完全隐藏（宽度归 0、不可见），仅顶栏开关保留
+        assert window.nav_sidebar.width() == NAV_COLLAPSED_WIDTH == 0
+        assert window.nav_sidebar.isHidden() is True
+        assert window.nav_sidebar.isVisible() is False
         assert window.nav_sidebar.toggle_btn.toolTip() == "展开侧边栏"
         assert button.text() == ""
-        assert button.toolTip() == "智能排版"
+        assert button.toolTip() == "文档排版"
         assert window.nav_sidebar.settings_btn.text() == ""
         # 收起状态持久化到 ui.json
         prefs = config_store_module.load_ui_preferences()
@@ -1592,7 +1595,9 @@ class TestNavSidebar:
         qapp.processEvents()
         assert window.nav_sidebar.collapsed is False
         assert window.nav_sidebar.width() == NAV_EXPANDED_WIDTH
-        assert button.text() == "智能排版"
+        assert window.nav_sidebar.isHidden() is False
+        assert window.nav_sidebar.isVisible() is True
+        assert button.text() == "文档排版"
         assert window.nav_sidebar.settings_btn.text() == "设置"
         assert config_store_module.load_ui_preferences().get("nav_collapsed") is False
 
@@ -1627,7 +1632,8 @@ class TestNavSidebar:
         second = MainWindow()
         try:
             assert second.nav_sidebar.collapsed is True
-            assert second.nav_sidebar.width() == NAV_COLLAPSED_WIDTH
+            assert second.nav_sidebar.width() == NAV_COLLAPSED_WIDTH == 0
+            assert second.nav_sidebar.isHidden() is True
             assert second.nav_sidebar.item_button("layout").text() == ""
             # 初始化恢复状态不应反向写入偏好
             assert config_store_module.load_ui_preferences().get("nav_collapsed") is True
@@ -1673,7 +1679,7 @@ class TestNavSidebar:
         light_icon = window.nav_sidebar.item_button("layout").icon().pixmap(20, 20)
         assert not light_icon.isNull()
         assert not window.nav_sidebar.toggle_btn.icon().isNull()
-        assert window.nav_sidebar.item_button("layout").accessibleName() == "智能排版"
+        assert window.nav_sidebar.item_button("layout").accessibleName() == "文档排版"
         # 切到深色后图标重渲染不报错且仍有效
         window._apply_theme_mode("dark")
         qapp.processEvents()
@@ -1683,7 +1689,7 @@ class TestNavSidebar:
 
 
 class TestAppLogSeparation:
-    """操作日志（智能排版模块）与软件日志（设置 → 软件日志）互不混流。"""
+    """操作日志（文档排版模块）与软件日志（设置 → 软件日志）互不混流。"""
 
     def test_layout_log_title_and_separation(self, window, qapp):
         from PySide6.QtCore import Qt
@@ -2292,6 +2298,78 @@ class TestProcessorTabs:
         assert window.stack.currentIndex() == 1
         window.tab_file_btn.setChecked(True)
         assert window.stack.currentIndex() == 0
+
+
+class TestMacAppMenu:
+    """macOS 应用菜单：关于 / 检查更新… / 偏好设置… / 退出，及系统标准项中文翻译。"""
+
+    def test_qt_chinese_translator_covers_standard_menu_items(self, qapp):
+        from PySide6.QtCore import QCoreApplication
+
+        from wfp.ui.app import _install_qt_translator
+
+        _install_qt_translator(qapp)
+        assert QCoreApplication.translate("MAC_APPLICATION_MENU", "Hide %1") == "隐藏 %1"
+        assert QCoreApplication.translate("MAC_APPLICATION_MENU", "Hide Others") == "隐藏其他"
+        assert QCoreApplication.translate("MAC_APPLICATION_MENU", "Show All") == "全部显示"
+        assert QCoreApplication.translate("MAC_APPLICATION_MENU", "Services") == "服务"
+
+    def test_native_app_menu_actions_and_roles(self, fresh_window, monkeypatch, qapp):
+        from PySide6.QtGui import QAction, QKeySequence
+        from PySide6.QtWidgets import QMenu
+
+        from wfp.version import APP_NAME
+
+        win = fresh_window
+        win._install_native_app_menu()
+        qapp.processEvents()
+
+        about = win._native_about_action
+        check_update = win._native_check_update_action
+        preferences = win._native_preferences_action
+        quit_action = win._native_quit_action
+
+        assert about.text() == f"关于 {APP_NAME}"
+        assert about.menuRole() == QAction.MenuRole.ApplicationSpecificRole
+        assert check_update.text() == "检查更新…"
+        assert check_update.menuRole() == QAction.MenuRole.ApplicationSpecificRole
+        assert preferences.text() == "偏好设置…"
+        assert preferences.menuRole() == QAction.MenuRole.ApplicationSpecificRole
+        assert preferences.shortcut() == QKeySequence(QKeySequence.StandardKey.Preferences)
+        assert quit_action.text() == f"退出 {APP_NAME}"
+        assert quit_action.menuRole() == QAction.MenuRole.QuitRole
+        assert quit_action.shortcut() == QKeySequence(QKeySequence.StandardKey.Quit)
+        # Qt 6 Cocoa 只会把 QMenu 内的角色动作合并进系统应用菜单，因此这些动作必须
+        # 挂在菜单栏下的承载子菜单里，而不是直接 addAction 到 menuBar（那样会被丢弃）
+        holder = win._native_app_menu_holder
+        assert isinstance(holder, QMenu)
+        assert holder.menuAction() in win.menuBar().actions()
+        assert holder.actions() == [about, check_update, preferences, quit_action]
+
+        calls = []
+
+        class FakeDialog:
+            def __init__(self, provider, apply_cb, log_cb, **kwargs):
+                self.kwargs = dict(kwargs)
+                self.checked = False
+                calls.append(self)
+
+            def start_update_check(self):
+                self.checked = True
+
+            def exec(self):
+                return 0
+
+        monkeypatch.setattr(mw_module, "SettingsDialog", FakeDialog)
+        preferences.trigger()
+        assert calls[-1].kwargs.get("initial_page") is None
+        assert calls[-1].checked is False
+        about.trigger()
+        assert calls[-1].kwargs.get("initial_page") == "about"
+        assert calls[-1].checked is False
+        check_update.trigger()
+        assert calls[-1].kwargs.get("initial_page") == "updates"
+        assert calls[-1].checked is True
 
 
 class TestThemeMenu:

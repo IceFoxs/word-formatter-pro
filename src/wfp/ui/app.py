@@ -9,6 +9,7 @@ from typing import Optional, Sequence
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
 from PySide6.QtWidgets import QApplication
 
+from .. import i18n
 from ..platform import config_store
 from ..version import APP_NAME, __version__
 from .tooltip import install_bubble_tooltips
@@ -45,6 +46,13 @@ def _setup_win_app_id() -> None:
         pass
 
 
+
+def _install_qt_translator(app: QApplication, language: Optional[str] = None):
+    """按界面语言加载 Qt 自带翻译（中文使系统菜单标准项中文化，英文为源语言）。"""
+    target = language if language is not None else config_store.load_language()
+    return i18n.apply_qt_language(app, target)
+
+
 def create_app(argv: Optional[Sequence[str]] = None) -> QApplication:
     app = QApplication.instance()
     if app is None:
@@ -54,6 +62,7 @@ def create_app(argv: Optional[Sequence[str]] = None) -> QApplication:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("WordFormatterPro")
     app.setStyle("Fusion")
+    _install_qt_translator(app)
 
     family = _pick_ui_font()
     font = QFont(family) if family else QFont()

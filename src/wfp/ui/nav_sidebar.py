@@ -21,7 +21,7 @@ from .theme import normalize_theme_id, render_svg_pixmap, tokens_for
 from .widgets import make_hline
 
 NAV_EXPANDED_WIDTH = 188
-NAV_COLLAPSED_WIDTH = 56
+NAV_COLLAPSED_WIDTH = 0
 NAV_ITEM_HEIGHT = 40
 NAV_ITEM_ICON_SIZE = 20
 _TOGGLE_ICON_SIZE = 20
@@ -99,7 +99,7 @@ class NavItemButton(QPushButton):
 
 
 class NavSidebar(QFrame):
-    """主界面左侧导航栏：承载各功能模块页面入口，支持折叠为纯图标窄条。"""
+    """主界面左侧导航栏：承载各功能模块页面入口，支持完全收起隐藏。"""
 
     itemSelected = Signal(str)
     collapsedChanged = Signal(bool)
@@ -215,7 +215,13 @@ class NavSidebar(QFrame):
         # 一次性提交整条侧栏的宽度/文字/图标变化，避免逐项刷新触发多次中间重绘
         self.setUpdatesEnabled(False)
         try:
-            self.setFixedWidth(NAV_COLLAPSED_WIDTH if collapsed else NAV_EXPANDED_WIDTH)
+            if collapsed:
+                # 收起时完全隐藏侧边栏（不保留图标窄条），仅留顶栏开关用于重新展开
+                self.setFixedWidth(NAV_COLLAPSED_WIDTH)
+                self.setVisible(False)
+            else:
+                self.setFixedWidth(NAV_EXPANDED_WIDTH)
+                self.setVisible(True)
             for button in self._items.values():
                 button.set_collapsed(collapsed)
             self.settings_btn.set_collapsed(collapsed)

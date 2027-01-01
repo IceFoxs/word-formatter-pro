@@ -201,7 +201,7 @@ NAV_ICON_SVGS = {
   <circle cx="15.2" cy="8.4" r="1.05" fill="#000000" stroke="none"/>
 </svg>
 """,
-    # 主界面左侧导航：「智能排版」模块图标与侧栏收起/展开图标
+    # 主界面左侧导航：「文档排版」模块图标与侧栏收起/展开图标
     "nav_layout.svg": """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#000000" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
   <rect x="4.5" y="3.5" width="15" height="17" rx="2.4"/>
   <path d="M8 8.5h8M8 12h8M8 15.5h4.6"/>

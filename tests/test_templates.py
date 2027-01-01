@@ -143,6 +143,23 @@ class TestConfigLocations:
         assert config_store.app_home_dir() == tmp_path / ".icewords"
         assert config_store.user_config_path() == tmp_path / ".icewords" / "config.json"
 
+    def test_settings_dialog_initial_page_selects_nav(self, qapp, tpl_dir):
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+            log_callback=lambda message: None,
+            initial_page="about",
+        )
+        dialog.show()
+        # initial_page 打开即定位到「关于」页
+        current_key = dialog.nav_list.currentItem().data(Qt.ItemDataRole.UserRole)
+        assert current_key == "about"
+        assert dialog.stack.currentIndex() == dialog._page_indices["about"]
+        dialog.select_page("updates")
+        assert dialog.nav_list.currentItem().data(Qt.ItemDataRole.UserRole) == "updates"
+        assert dialog.stack.currentIndex() == dialog._page_indices["updates"]
+        dialog.close()
+
     def test_settings_dialog_misc_callbacks(self, qapp, tpl_dir):
         events = []
         dialog = SettingsDialog(
@@ -1159,3 +1176,65 @@ class TestUpdateManagementUI:
         assert dialog._release_rows[-1].version_chip.text() == "v1.0.0"
         assert dialog.load_more_releases_btn.isHidden() is True
         dialog.close()
+
+
+class TestLanguageSettings:
+    """设置 → 常规 → 语言：English / 简体中文 / 繁體中文 分段选择器与持久化。"""
+
+    def _isolate(self, tmp_path, monkeypatch):
+        home = tmp_path / ".icewords"
+        monkeypatch.setattr(config_store, "app_home_dir", lambda: home)
+        monkeypatch.setattr(config_store, "ui_prefs_path", lambda: home / "ui.json")
+        return home
+
+    def test_general_page_language_switcher_persists_and_applies(
+        self, qapp, tpl_dir, tmp_path, monkeypatch
+    ):
+        from PySide6.QtCore import QCoreApplication
+        from PySide6.QtWidgets import QWidget
+
+        from wfp import i18n
+
+        home = self._isolate(tmp_path, monkeypatch)
+        logs = []
+        try:
+            dialog = SettingsDialog(
+                current_config_provider=lambda: dict(DEFAULT_CONFIG),
+                apply_callback=lambda name: None,
+                log_callback=logs.append,
+            )
+            dialog.show()
+            switcher = dialog.language_switcher
+            assert switcher.labels() == ["English", "简体中文", "繁體中文"]
+            assert switcher.current_language() == "zh_CN"
+            assert switcher.button("zh_CN").isChecked() is True
+            # 语言卡片位于「常规」页最上方（在「外观」分组之前）
+            general_content = dialog.general_page.findChild(QWidget, "SettingsPageContent")
+            general_layout = general_content.layout()
+            first_card = general_layout.itemAt(0).widget()
+            assert first_card.objectName() == "SettingsCard"
+            assert first_card.isAncestorOf(switcher)
+
+            switcher.button("en").click()
+            qapp.processEvents()
+            assert config_store.load_language() == "en"
+            assert json.loads((home / "ui.json").read_text(encoding="utf-8"))["language"] == "en"
+            assert QCoreApplication.translate("MAC_APPLICATION_MENU", "Services") == "Services"
+            assert any("English" in line for line in logs)
+            dialog.close()
+
+            # 重新打开设置时记住上次选择的语言
+            again = SettingsDialog(
+                current_config_provider=lambda: dict(DEFAULT_CONFIG),
+                apply_callback=lambda name: None,
+                log_callback=lambda message: None,
+            )
+            assert again.language_switcher.current_language() == "en"
+            assert again.language_switcher.button("en").isChecked() is True
+            again.language_switcher.button("zh_TW").click()
+            qapp.processEvents()
+            assert config_store.load_language() == "zh_TW"
+            assert i18n.normalize_language("zh_TW") == "zh_TW"
+            again.close()
+        finally:
+            i18n.apply_qt_language(qapp, "zh_CN")

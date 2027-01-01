@@ -10,6 +10,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPalette, QPen,
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractItemView,
+    QButtonGroup,
     QComboBox,
     QFrame,
     QHeaderView,
@@ -796,3 +797,62 @@ class MenuButton(QPushButton):
         painter.drawLine(QPointF(cx - 3.4, cy), QPointF(cx, cy + 3.2))
         painter.drawLine(QPointF(cx, cy + 3.2), QPointF(cx + 3.4, cy))
         painter.end()
+
+
+class LanguageSegmented(QWidget):
+    """语言分段选择器：English / 简体中文 / 繁體中文（单选胶囊样式）。"""
+
+    languageChanged = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None, current: str = "zh_CN"):
+        super().__init__(parent)
+        from ..i18n import LANGUAGES, language_label, normalize_language
+
+        self.setObjectName("LanguageSegmented")
+        # 普通 QWidget 默认不绘制样式表背景，需要显式开启才能看到胶囊轨道底色
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(3, 3, 3, 3)
+        layout.setSpacing(2)
+        self._buttons: dict = {}
+        self._group = QButtonGroup(self)
+        self._group.setExclusive(True)
+        for code, label in LANGUAGES:
+            btn = QPushButton(language_label(code), self)
+            btn.setObjectName("LanguageSegment")
+            btn.setCheckable(True)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setMinimumHeight(28)
+            btn.setMinimumWidth(84)
+            btn.setToolTip(f"界面语言：{label}")
+            btn.setAccessibleName(label)
+            btn.clicked.connect(lambda _checked=False, c=code: self._on_button_clicked(c))
+            self._group.addButton(btn)
+            self._buttons[code] = btn
+            layout.addWidget(btn)
+        self._current = normalize_language(current)
+        self._buttons[self._current].setChecked(True)
+
+    def current_language(self) -> str:
+        return self._current
+
+    def set_language(self, code: str, *, emit: bool = False) -> None:
+        from ..i18n import normalize_language
+
+        normalized = normalize_language(code)
+        if normalized == self._current:
+            return
+        self._current = normalized
+        self._buttons[normalized].setChecked(True)
+        if emit:
+            self.languageChanged.emit(normalized)
+
+    def button(self, code: str) -> Optional[QPushButton]:
+        return self._buttons.get(code)
+
+    def labels(self) -> List[str]:
+        return [btn.text() for btn in self._buttons.values()]
+
+    def _on_button_clicked(self, code: str) -> None:
+        self.set_language(code, emit=True)

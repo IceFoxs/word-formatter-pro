@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFontDatabase, QGuiApplication, QIcon
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFontDatabase, QGuiApplication, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -39,7 +39,7 @@ from ..platform import config_store
 from ..platform.config_store import load_initial_config
 from ..platform.fonts import FontResolver
 from ..platform.paths import unique_output_path
-from ..version import APP_TITLE, PROJECT_URL, __version__
+from ..version import APP_NAME, APP_TITLE, PROJECT_URL, __version__
 from .app_log import app_log
 from .detail_dialog import FileDetailDialog
 from .help_text import build_help_text, should_confirm_processing, warning_message
@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
 
     # 功能模块页面注册表：key -> (标题, 图标)；现有主界面作为首个模块页面
     MODULE_PAGES = (
-        ("layout", "智能排版", "nav_layout.svg"),
+        ("layout", "文档排版", "nav_layout.svg"),
     )
 
     # ------------------------------------------------------------------ UI construction
@@ -169,7 +169,8 @@ class MainWindow(QMainWindow):
         root.setSpacing(0)
         root.addWidget(self._build_top_bar())
         if self._use_native_titlebar:
-            # macOS：沿用系统顶部菜单栏，增加「主题」菜单切换 14 套内置主题
+            # macOS：沿用系统顶部菜单栏，应用菜单（关于/检查更新/偏好设置/退出）+「主题」菜单
+            self._install_native_app_menu()
             self._install_native_theme_menu()
 
         # 左侧导航栏 + 右侧模块页面容器：支持收起/展开侧边栏，页面按模块切换
@@ -740,7 +741,7 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ helpers
     def append_log(self, message: str) -> None:
-        """智能排版模块的操作日志（文件、字体检查、输出、处理步骤）。"""
+        """文档排版模块的操作日志（文件、字体检查、输出、处理步骤）。"""
         self.log_view.appendPlainText(str(message))
         scrollbar = self.log_view.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
@@ -887,6 +888,47 @@ class MainWindow(QMainWindow):
         self._populate_theme_menu(menu)
         return menu
 
+    def _install_native_app_menu(self) -> None:
+        """macOS 应用菜单：关于 / 检查更新… / 偏好设置… / 退出（隐藏、服务等由 Qt 标准项提供）。
+
+        Qt 6 Cocoa 只把「位于 QMenu 内」的角色动作合并进系统应用菜单：直接
+        ``menuBar().addAction(...)`` 的动作不会出现在菜单栏（会被静默丢弃）。
+        因此这里用一个承载菜单放入四项，Qt 迁移动作后该菜单会自动隐藏。
+        关于 / 检查更新 / 偏好设置使用 ApplicationSpecificRole，以保留自定义中文
+        文案与顺序（AboutRole / PreferencesRole 会被强制替换为 Qt 标准标题）。
+        """
+        menu_bar = self.menuBar()
+        holder = menu_bar.addMenu("应用")
+        self._native_app_menu_holder = holder
+
+        self._native_about_action = QAction(f"关于 {APP_NAME}", self)
+        self._native_about_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
+        self._native_about_action.triggered.connect(lambda: self._open_settings_page("about"))
+
+        self._native_check_update_action = QAction("检查更新…", self)
+        self._native_check_update_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
+        self._native_check_update_action.triggered.connect(
+            lambda: self._open_settings_page("updates", check_updates=True)
+        )
+
+        self._native_preferences_action = QAction("偏好设置…", self)
+        self._native_preferences_action.setMenuRole(QAction.MenuRole.ApplicationSpecificRole)
+        self._native_preferences_action.setShortcut(QKeySequence.StandardKey.Preferences)
+        self._native_preferences_action.triggered.connect(self._open_settings)
+
+        self._native_quit_action = QAction(f"退出 {APP_NAME}", self)
+        self._native_quit_action.setMenuRole(QAction.MenuRole.QuitRole)
+        self._native_quit_action.setShortcut(QKeySequence.StandardKey.Quit)
+        self._native_quit_action.triggered.connect(self.close)
+
+        for action in (
+            self._native_about_action,
+            self._native_check_update_action,
+            self._native_preferences_action,
+            self._native_quit_action,
+        ):
+            holder.addAction(action)
+
     def _install_native_theme_menu(self) -> None:
         """macOS 系统菜单栏增加「主题」菜单（Qt 会自动移到屏幕顶部菜单栏）。"""
         menu_bar = self.menuBar()
@@ -938,6 +980,9 @@ class MainWindow(QMainWindow):
                 self.append_app_log(f"已切换为「{theme_display_name(target)}」主题。")
 
     def _open_settings(self) -> None:
+        self._open_settings_page(None)
+
+    def _open_settings_page(self, page: Optional[str] = None, *, check_updates: bool = False) -> None:
         dialog = SettingsDialog(
             self.panel.collect_config,
             self.panel.apply_named_template,
@@ -954,7 +999,10 @@ class MainWindow(QMainWindow):
             on_help=self._on_help,
             update_manager=self.update_manager,
             parent=self,
+            initial_page=page,
         )
+        if check_updates and hasattr(dialog, "start_update_check"):
+            dialog.start_update_check()
         dialog.exec()
         self.panel.refresh_templates()
 

@@ -392,6 +392,21 @@ def save_preview_browser(browser_id: Optional[str]) -> Path:
     return save_ui_preferences(prefs)
 
 
+def load_language() -> str:
+    """界面语言代码（设置 → 常规 → 语言）；默认简体中文。"""
+    from ..i18n import normalize_language
+
+    return normalize_language(load_ui_preferences().get("language"))
+
+
+def save_language(language: str) -> Path:
+    from ..i18n import normalize_language
+
+    prefs = load_ui_preferences()
+    prefs["language"] = normalize_language(language)
+    return save_ui_preferences(prefs)
+
+
 def resolved_output_dir() -> Path:
     """Effective output directory: saved setting if present, else the default."""
     setting = load_output_dir_setting()

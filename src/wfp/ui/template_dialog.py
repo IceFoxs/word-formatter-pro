@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import i18n
 from ..platform import config_store
 from ..platform import templates as template_store
 from ..platform import updater
@@ -58,7 +59,7 @@ from .theme import (
 )
 from .theme_gallery import ThemeGallery
 from .update_manager import UpdateManager
-from .widgets import ElidedLabel, RoundedMenu, ToggleSwitch, WheelSafeComboBox
+from .widgets import ElidedLabel, LanguageSegmented, RoundedMenu, ToggleSwitch, WheelSafeComboBox
 
 
 class _SettingsNavList(QListWidget):
@@ -183,6 +184,7 @@ class SettingsDialog(QDialog):
         on_help: Optional[Callable[[str, str], None]] = None,
         update_manager: Optional[UpdateManager] = None,
         parent: Optional[QWidget] = None,
+        initial_page: Optional[str] = None,
     ):
         super().__init__(parent)
         self._current_config = current_config_provider
@@ -219,6 +221,8 @@ class SettingsDialog(QDialog):
         self._refresh_update_section()
         self._rebuild_release_list()
         self._reload()
+        if initial_page:
+            self.select_page(initial_page)
 
     # ------------------------------------------------------------------ UI skeleton
     def _build_ui(self) -> None:
@@ -421,6 +425,21 @@ class SettingsDialog(QDialog):
         layout.setSpacing(8)
         scroll.setWidget(content)
         page_layout.addWidget(scroll, 1)
+
+        # 语言：分段胶囊选择器（English / 简体中文 / 繁體中文），选择后立即保存
+        language_card = self._card(content)
+        self.language_switcher = LanguageSegmented(
+            language_card, current=config_store.load_language()
+        )
+        self.language_switcher.languageChanged.connect(self._on_language_changed)
+        self._setting_row(
+            language_card,
+            "语言",
+            "",
+            self.language_switcher,
+            first=True,
+        )
+        layout.addWidget(language_card)
 
         # 外观（主题选择已独立为「外观」页，这里展示当前主题并提供入口）
         layout.addWidget(self._section_label("外观", content))
@@ -625,6 +644,14 @@ class SettingsDialog(QDialog):
         combo.setCurrentIndex(index if index >= 0 else 0)
         combo.blockSignals(False)
 
+    def _on_language_changed(self, code: str) -> None:
+        normalized = i18n.normalize_language(code)
+        config_store.save_language(normalized)
+        app = QApplication.instance()
+        if app is not None:
+            i18n.apply_qt_language(app, normalized)
+        self._log(f"界面语言已切换为：{i18n.language_label(normalized)}。")
+
     def _on_preview_toggled(self, checked: bool) -> None:
         enabled = bool(checked)
         config_store.save_preview_enabled(enabled)
@@ -666,7 +693,7 @@ class SettingsDialog(QDialog):
         top.setSpacing(8)
         desc = QLabel(
             "记录主题切换、检查更新、参数与模板设置等软件级操作；"
-            "「智能排版」的操作日志在主界面的「操作日志」中查看。",
+            "「文档排版」的操作日志在主界面的「操作日志」中查看。",
             card,
         )
         desc.setObjectName("SettingRowDesc")
@@ -1238,7 +1265,7 @@ class SettingsDialog(QDialog):
             self.update_progress.setValue(0)
 
     def _on_check_update_clicked(self) -> None:
-        self.update_manager.check(silent=False)
+        self.start_update_check()
 
     def _on_update_button_clicked(self) -> None:
         manager = self.update_manager
@@ -1437,6 +1464,18 @@ class SettingsDialog(QDialog):
         if not self.styleSheet() and (parent is None or not parent.styleSheet()):
             apply_window_theme(self, self._resolve_theme_id())
         self._refresh_nav_icons()
+
+    def select_page(self, key: str) -> None:
+        """选中左侧导航的指定页面（供菜单栏「关于」「检查更新…」等入口调用）。"""
+        for row in range(self.nav_list.count()):
+            if self.nav_list.item(row).data(Qt.ItemDataRole.UserRole) == key:
+                self.nav_list.setCurrentRow(row)
+                self._on_nav_changed(row)
+                return
+
+    def start_update_check(self) -> None:
+        """手动检查更新（供菜单栏「检查更新…」调用）。"""
+        self.update_manager.check(silent=False)
 
     def _on_nav_changed(self, row: int) -> None:
         if row < 0:
