@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QFontDatabase, QGuiApplication, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -56,6 +56,7 @@ from .theme import (
     normalize_theme_id,
     normalize_theme_mode,
     render_svg_pixmap,
+    macos_unified_titlebar_lost,
     theme_display_name,
     theme_mode,
     tokens_for,
@@ -116,6 +117,19 @@ class MainWindow(QMainWindow):
         self._titlebar_timer.setSingleShot(True)
         self._titlebar_timer.setInterval(0)
         self._titlebar_timer.timeout.connect(self._fill_native_titlebar_area)
+        self._titlebar_reapply_timer = QTimer(self)
+        self._titlebar_reapply_timer.setSingleShot(True)
+        self._titlebar_reapply_timer.setInterval(80)
+        self._titlebar_reapply_timer.timeout.connect(self._reapply_native_titlebar)
+        # macOS 退出全屏后 Qt 会重置窗口样式并连带缩小窗口高度；记录进入全屏前的
+        # 普通窗口几何，在恢复一体化标题栏后把它还原回来。
+        self._windowed_geometry: Optional[QRect] = None
+        self._was_fullscreen = False
+        self._restoring_fullscreen = False
+        self._fullscreen_restore_timer = QTimer(self)
+        self._fullscreen_restore_timer.setSingleShot(True)
+        self._fullscreen_restore_timer.setInterval(1200)
+        self._fullscreen_restore_timer.timeout.connect(self._finish_fullscreen_restore)
         self._build_ui()
         self._apply_layout_minimum_width()
         self.update_manager = UpdateManager(self, log_callback=self.append_app_log)
@@ -261,6 +275,7 @@ class MainWindow(QMainWindow):
             self.window_controls.close_btn.clicked.connect(self.close)
             self.window_controls.min_btn.clicked.connect(self.showMinimized)
             self.window_controls.max_btn.clicked.connect(self._toggle_maximized)
+        self._top_bar_layout = layout
 
         # 侧边栏开关注销原先侧栏内部顶部的按钮，改放在顶栏最左侧（Logo 左侧）
         self.sidebar_toggle_btn = QPushButton(bar)
@@ -429,27 +444,65 @@ class MainWindow(QMainWindow):
                 return True
         return super().eventFilter(obj, event)
 
+    def _sync_top_bar_margins(self) -> None:
+        """macOS 顶栏左侧为红黄绿按钮预留 84px；进入全屏后系统按钮隐藏，
+        侧边栏开关自动贴到最左侧，退出全屏再让回按钮位置。"""
+        if not self._use_native_titlebar:
+            return
+        layout = getattr(self, "_top_bar_layout", None)
+        if layout is None:
+            return
+        left = 12 if self.isFullScreen() else 84
+        if layout.contentsMargins().left() != left:
+            layout.setContentsMargins(left, 0, 12, 0)
+
     def _fill_native_titlebar_area(self) -> None:
         """macOS 原生一体化标题栏：NSWindow 启用 fullSizeContentView 后 Qt 仍把
         中心控件放在标题栏下方（y=28），这里把中心控件还原为铺满整窗，
         使自绘顶栏与系统原生红黄绿按钮处于同一行。"""
         if not self._use_native_titlebar or getattr(self, "_filling_central", False):
             return
+        self._sync_top_bar_margins()
+        if self.isFullScreen():
+            return
+        if macos_unified_titlebar_lost(self):
+            # styleMask 被系统 / Qt 重置后补回一体化标题栏，布局稳定后再贴齐一次。
+            if not getattr(self, "_reapplying_titlebar", False):
+                self._titlebar_reapply_timer.start()
+            return
         central = self.centralWidget()
         if central is None:
             return
-        y_offset = central.y()
-        if y_offset <= 0:
+        rect = central.geometry()
+        if (
+            rect.x() == 0
+            and rect.y() == 0
+            and rect.width() == self.width()
+            and rect.height() == self.height()
+        ):
             return
         self._filling_central = True
         try:
-            QWidget.setGeometry(central, 0, 0, central.width(), self.height())
+            QWidget.setGeometry(central, 0, 0, self.width(), self.height())
         finally:
             self._filling_central = False
+        if (
+            not self.isMaximized()
+            and not self._restoring_fullscreen
+            and not macos_unified_titlebar_lost(self)
+        ):
+            self._windowed_geometry = self.geometry()
 
     def resizeEvent(self, event):  # noqa: N802
         super().resizeEvent(event)
         if self._use_native_titlebar:
+            if (
+                not self.isFullScreen()
+                and not self.isMaximized()
+                and not self._restoring_fullscreen
+                and not macos_unified_titlebar_lost(self)
+            ):
+                self._windowed_geometry = self.geometry()
             self._titlebar_timer.start()
 
     def _toggle_maximized(self) -> None:
@@ -460,9 +513,57 @@ class MainWindow(QMainWindow):
         if self.window_controls is not None:
             self.window_controls.set_maximized(self.isMaximized() or self.isFullScreen())
 
+    def _reapply_native_titlebar(self) -> None:
+        """恢复 macOS 一体化标题栏样式掩码（退出全屏/缩放后系统会重置）。"""
+        if not self._use_native_titlebar or self.isFullScreen():
+            return
+        if getattr(self, "_reapplying_titlebar", False):
+            return
+        self._reapplying_titlebar = True
+        try:
+            apply_window_theme(self, self._current_theme_id())
+        finally:
+            self._reapplying_titlebar = False
+        target = self._windowed_geometry
+        if (
+            self._restoring_fullscreen
+            and target is not None
+            and not self.isMaximized()
+            and not self.isFullScreen()
+            and self.geometry() != target
+        ):
+            self.setGeometry(target)
+        self._titlebar_timer.start()
+
+    def _finish_fullscreen_restore(self) -> None:
+        self._restoring_fullscreen = False
+        if (
+            self._use_native_titlebar
+            and not self.isFullScreen()
+            and not self.isMaximized()
+            and not macos_unified_titlebar_lost(self)
+        ):
+            self._windowed_geometry = self.geometry()
+
     def changeEvent(self, event):  # noqa: N802
-        if event.type() == QEvent.Type.WindowStateChange and self.window_controls is not None:
-            self.window_controls.set_maximized(self.isMaximized() or self.isFullScreen())
+        if event.type() == QEvent.Type.WindowStateChange:
+            if self.window_controls is not None:
+                self.window_controls.set_maximized(self.isMaximized() or self.isFullScreen())
+            fullscreen = self.isFullScreen()
+            self._sync_top_bar_margins()
+            if fullscreen and not self._was_fullscreen:
+                self._restoring_fullscreen = False
+                self._fullscreen_restore_timer.stop()
+            left_fullscreen = self._was_fullscreen and not fullscreen
+            self._was_fullscreen = fullscreen
+            if left_fullscreen:
+                self._restoring_fullscreen = True
+                self._fullscreen_restore_timer.start()
+            if self._use_native_titlebar and not fullscreen:
+                # macOS 退出全屏 / 缩放后系统会重置窗口 styleMask，丢掉
+                # fullSizeContentView，使原生红黄绿按钮与自绘顶栏重新分居两行。
+                # 延迟到状态切换动画结束后重新套用主题，恢复一体化标题栏。
+                self._titlebar_reapply_timer.start()
         super().changeEvent(event)
 
     def _build_left_panel(self) -> QWidget:

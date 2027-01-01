@@ -1364,6 +1364,42 @@ class TestThemeSwitching:
         assert window._cursor_shape_for(Qt.Edge.BottomEdge) == Qt.CursorShape.SizeVerCursor
         assert window._cursor_shape_for(None) is None
 
+    def test_native_titlebar_fill_and_fullscreen_restore(self, fresh_window, monkeypatch):
+        import wfp.ui.main_window as main_window_module
+        from PySide6.QtCore import QRect
+
+        window = fresh_window
+        monkeypatch.setattr(main_window_module, "macos_unified_titlebar_lost", lambda _w: False)
+        monkeypatch.setattr(main_window_module, "apply_window_theme", lambda _w, _t: None)
+        monkeypatch.setattr(window, "_use_native_titlebar", True)
+        monkeypatch.setattr(window, "_current_theme_id", lambda: "light_snow")
+
+        # 中心控件被 Qt 放到标题栏下方（y=28）或尺寸不等时，贴齐为铺满整窗
+        window.resize(1100, 720)
+        central = window.centralWidget()
+        central.setGeometry(0, 28, 1100, 700)
+        window._fill_native_titlebar_area()
+        assert central.geometry() == QRect(0, 0, window.width(), window.height())
+
+        # 全屏时系统红黄绿按钮隐藏，侧边栏开关自动贴到最左侧；退出全屏恢复留白
+        monkeypatch.setattr(window, "isFullScreen", lambda: True)
+        window._sync_top_bar_margins()
+        assert window._top_bar_layout.contentsMargins().left() == 12
+        monkeypatch.setattr(window, "isFullScreen", lambda: False)
+        window._sync_top_bar_margins()
+        assert window._top_bar_layout.contentsMargins().left() == 84
+
+        # 退出全屏时恢复缓存的普通窗口几何，避免窗口每次缩小一个标题栏高度
+        target = QRect(120, 80, 1300, 860)
+        window._windowed_geometry = target
+        window._restoring_fullscreen = True
+        window.resize(1000, 600)
+        window._reapply_native_titlebar()
+        assert window.geometry() == target
+        window._finish_fullscreen_restore()
+        assert window._restoring_fullscreen is False
+        window._titlebar_timer.stop()
+
 
 class TestCollapsibleSections:
     def test_sections_list_and_default_expanded(self, window):

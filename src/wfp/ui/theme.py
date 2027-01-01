@@ -1396,6 +1396,29 @@ def _apply_macos_titlebar(window: QWidget, bg_hex: str, mode: str = "light") -> 
         pass
 
 
+def macos_unified_titlebar_lost(window: QWidget) -> bool:
+    """macOS：窗口需要一体化标题栏但 styleMask 丢失了 fullSizeContentView。
+
+    退出全屏 / 缩放后系统或 Qt 会重置窗口 styleMask，丢掉我们加的
+    fullSizeContentView 标志；发现丢失时由调用方重新套用主题恢复。
+    """
+    if _native_platform() != "cocoa" or not window.property("wfpTitlebarUnified"):
+        return False
+    try:
+        import ctypes
+
+        view = int(window.winId())
+        if not view:
+            return False
+        ns_window = _objc_send(view, "window")
+        if not ns_window:
+            return False
+        style = _objc_send(ns_window, "styleMask", restype=ctypes.c_ulong) or 0
+        return not (int(style) & (1 << 15))
+    except Exception:
+        return False
+
+
 def _apply_windows_titlebar(window: QWidget, mode: str, bg_hex: str, fg_hex: str) -> None:
     try:  # pragma: no cover - Windows only
         import ctypes
