@@ -701,6 +701,62 @@ class TestSvgLogo:
         assert light_colors != dark_colors
         window._apply_theme_mode("light")
 
+    def test_top_bar_github_button_opens_repo(self, window, monkeypatch):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QColor, QDesktopServices, QIcon, QImage
+
+        from wfp.ui.theme import ASSETS_DIR, render_svg_pixmap, tokens_for
+        from wfp.version import PROJECT_URL
+
+        svg = (ASSETS_DIR / "github.svg").read_text(encoding="utf-8")
+        assert "<svg" in svg and 'fill="#000000"' in svg
+
+        button = window.github_btn
+        assert button.parentWidget() is window.top_bar
+        assert button.objectName() == "IconButton"
+        assert (button.width(), button.height()) == (32, 32)
+        assert not button.icon().isNull()
+        assert "GitHub" in button.toolTip()
+        assert "GitHub" in button.accessibleName()
+
+        layout = window.top_bar.layout()
+        assert (
+            layout.indexOf(window.theme_btn)
+            < layout.indexOf(button)
+            < layout.indexOf(window.settings_btn)
+        )
+
+        # 图标使用主题文字色渲染，悬停使用主题主色
+        window._refresh_github_icon("dark_ink")
+        normal = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Normal, QIcon.State.Off)
+        image = normal.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+        solid = {
+            QColor(image.pixel(x, y)).name().lower()
+            for x in range(image.width())
+            for y in range(image.height())
+            if QColor.fromRgba(image.pixel(x, y)).alpha() >= 250
+        }
+        assert solid == {tokens_for("dark_ink")["text_label"].lower()}
+        hover = render_svg_pixmap("github.svg", 20, 20, 1.0, color=tokens_for("dark_ink")["primary"])
+        hover_image = hover.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+        hover_solid = {
+            QColor(hover_image.pixel(x, y)).name().lower()
+            for x in range(hover_image.width())
+            for y in range(hover_image.height())
+            if QColor.fromRgba(hover_image.pixel(x, y)).alpha() >= 250
+        }
+        assert tokens_for("dark_ink")["primary"].lower() in hover_solid
+        window._refresh_github_icon()
+
+        opened = []
+        monkeypatch.setattr(
+            QDesktopServices,
+            "openUrl",
+            staticmethod(lambda url: opened.append(url.toString()) or True),
+        )
+        button.click()
+        assert opened == [PROJECT_URL]
+
 
 class TestTemplateBar:
     def test_initial_placeholder_and_save_creates_file(self, window, ui_home, monkeypatch):
@@ -1500,9 +1556,10 @@ class TestNavSidebar:
         assert btn.width() == 32 and btn.height() == 32
         assert not btn.icon().isNull()
         layout = window.top_bar.layout()
-        # 顶栏从左到右：侧边栏开关、主题、设置（Windows 无原生标题栏时同样成立）
+        # 顶栏从左到右：侧边栏开关、主题、GitHub、设置（Windows 无原生标题栏时同样成立）
         assert layout.indexOf(btn) < layout.indexOf(window.theme_btn)
-        assert layout.indexOf(window.theme_btn) < layout.indexOf(window.settings_btn)
+        assert layout.indexOf(window.theme_btn) < layout.indexOf(window.github_btn)
+        assert layout.indexOf(window.github_btn) < layout.indexOf(window.settings_btn)
 
     def test_sidebar_collapse_and_expand(self, window, qapp):
         from wfp.ui.nav_sidebar import NAV_COLLAPSED_WIDTH, NAV_EXPANDED_WIDTH

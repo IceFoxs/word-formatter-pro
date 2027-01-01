@@ -39,7 +39,7 @@ from ..platform import config_store
 from ..platform.config_store import load_initial_config
 from ..platform.fonts import FontResolver
 from ..platform.paths import unique_output_path
-from ..version import APP_TITLE, __version__
+from ..version import APP_TITLE, PROJECT_URL, __version__
 from .app_log import app_log
 from .detail_dialog import FileDetailDialog
 from .help_text import build_help_text, should_confirm_processing, warning_message
@@ -292,6 +292,20 @@ class MainWindow(QMainWindow):
         self.theme_btn.clicked.connect(self._toggle_theme_mode)
         self._refresh_theme_icon()
         layout.addWidget(self.theme_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addSpacing(4)
+
+        # GitHub 仓库入口位于主题切换与设置按钮之间
+        self.github_btn = QPushButton(bar)
+        self.github_btn.setObjectName("IconButton")
+        self.github_btn.setFixedSize(32, 32)
+        self.github_btn.setIconSize(QSize(20, 20))
+        self.github_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.github_btn.setToolTip("打开 GitHub 仓库")
+        self.github_btn.setAccessibleName("GitHub 仓库")
+        self.github_btn.setAccessibleDescription(f"在浏览器中打开项目仓库：{PROJECT_URL}")
+        self.github_btn.clicked.connect(self._open_project_repo)
+        self._refresh_github_icon()
+        layout.addWidget(self.github_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addSpacing(4)
 
         # 设置按钮位于顶栏右侧（Windows 下紧邻最右侧窗口按钮的左边；macOS 下位于最右）
@@ -796,6 +810,26 @@ class MainWindow(QMainWindow):
         icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
         button.setIcon(icon)
 
+    def _refresh_github_icon(self, theme: Optional[str] = None) -> None:
+        """Render the GitHub mark for the given theme, crisp on HiDPI."""
+        button = getattr(self, "github_btn", None)
+        if button is None:
+            return
+        tokens = tokens_for(normalize_theme_id(theme or self._current_theme_id()))
+        ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
+        icon = QIcon()
+        normal = render_svg_pixmap("github.svg", 20, 20, ratio, color=tokens["text_label"])
+        hover = render_svg_pixmap("github.svg", 20, 20, ratio, color=tokens["primary"])
+        disabled = render_svg_pixmap("github.svg", 20, 20, ratio, color=tokens["text_disabled"])
+        icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Active, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Selected, QIcon.State.Off)
+        icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
+        button.setIcon(icon)
+
+    def _open_project_repo(self) -> None:
+        QDesktopServices.openUrl(QUrl(PROJECT_URL))
+
     def _refresh_theme_icon(self, mode: Optional[str] = None, theme: Optional[str] = None) -> None:
         """Render the sun/moon SVG tinted with the active theme accent color."""
         button = getattr(self, "theme_btn", None)
@@ -888,6 +922,7 @@ class MainWindow(QMainWindow):
         target_mode = theme_mode(target)
         self.panel.refresh_theme()
         self._refresh_settings_icon(target)
+        self._refresh_github_icon(target)
         self._refresh_theme_icon(target_mode, target)
         self.nav_sidebar.refresh_theme(target)
         if self.window_controls is not None:
