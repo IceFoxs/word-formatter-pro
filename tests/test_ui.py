@@ -1764,8 +1764,22 @@ class TestFileStatusList:
         for row in range(2):
             holder = window.file_list.cellWidget(row, 2)
             btn_texts = [b.text() for b in holder.findChildren(QPushButton)]
-            assert btn_texts == ["处理", "预览", "详情", "移除"]
+            # 预览默认关闭：只能在「设置 → 预览配置」开启后出现
+            assert btn_texts == ["处理", "详情", "移除"]
+            assert holder.preview_btn is None
             assert all(b.objectName() == "LinkButton" for b in holder.findChildren(QPushButton))
+        # 开启预览配置后，所有行即时出现「预览」按钮；关闭后移除
+        window._set_preview_enabled(True)
+        try:
+            for row in range(2):
+                holder = window.file_list.cellWidget(row, 2)
+                btn_texts = [b.text() for b in holder.findChildren(QPushButton)]
+                assert btn_texts == ["处理", "预览", "详情", "移除"]
+                assert holder.preview_btn is not None
+        finally:
+            window._set_preview_enabled(False)
+        holder = window.file_list.cellWidget(0, 2)
+        assert [b.text() for b in holder.findChildren(QPushButton)] == ["处理", "详情", "移除"]
         # 移除第二行：只移除该文件，第一行保留、原文件仍在磁盘上
         holder = window.file_list.cellWidget(1, 2)
         holder.remove_btn.click()
@@ -1952,48 +1966,95 @@ class TestFileDetailDialog:
 
 
 class TestDocxPreviewIntegration:
-    """列表「预览」入口与 .docx 限制提示。"""
+    """列表「预览」入口、系统能力判断与 .docx 限制提示。"""
 
-    def test_preview_button_opens_dialog_for_docx(self, window, tmp_path, monkeypatch):
+    @pytest.fixture
+    def preview_on(self, window):
+        window._set_preview_enabled(True)
+        yield
+        window._set_preview_enabled(False)
+
+    def test_preview_button_opens_preview_for_docx(self, window, preview_on, tmp_path, monkeypatch):
         from docx import Document
 
         from wfp.ui import preview_dialog as preview_module
 
         src = tmp_path / "示例文档.docx"
         Document().save(str(src))
+        opened = []
+        monkeypatch.setattr(
+            preview_module, "preview_support", lambda: preview_module.PreviewSupport(True)
+        )
+        monkeypatch.setattr(
+            preview_module, "open_docx_preview", lambda p, **kw: opened.append((p, kw))
+        )
         window._add_paths([str(src)])
         holder = window.file_list.cellWidget(0, 2)
         assert holder.preview_btn.text() == "预览"
-
-        seen = {}
-
-        class FakeDialog:
-            def __init__(self, parent, **kwargs):
-                seen["parent"] = parent
-                seen.update(kwargs)
-
-            def exec(self):
-                seen["exec"] = True
-                return 1
-
-        monkeypatch.setattr(preview_module, "DocxPreviewDialog", FakeDialog)
+        assert holder.preview_btn.isEnabled() is True
+        assert "系统浏览器" in holder.preview_btn.toolTip()
         holder.preview_btn.click()
-        assert seen["path"] == str(src)
-        assert seen["parent"] is window
-        assert seen.get("exec") is True
+        assert len(opened) == 1
+        assert opened[0][0] == str(src)
+        assert "browser_id" in opened[0][1]
+        window._remove_file_path(str(src))
+
+    def test_preview_disabled_when_system_lacks_capability(
+        self, window, preview_on, tmp_path, monkeypatch
+    ):
+        from wfp.ui import preview_dialog as preview_module
+
+        src = tmp_path / "能力检测.docx"
+        src.write_bytes(b"x")
+        monkeypatch.setattr(
+            preview_module,
+            "preview_support",
+            lambda: preview_module.PreviewSupport(False, "系统未检测到默认浏览器"),
+        )
+        window._add_paths([str(src)])
+        holder = window.file_list.cellWidget(0, 2)
+        assert holder.preview_btn.isEnabled() is False
+        assert "当前系统不支持预览" in holder.preview_btn.toolTip()
+        assert "系统未检测到默认浏览器" in holder.preview_btn.toolTip()
+
+        infos = []
+        monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
+        window._preview_file(str(src))
+        assert infos and "不支持文档预览" in infos[0][2]
+        assert "系统未检测到默认浏览器" in infos[0][2]
+        window._remove_file_path(str(src))
+
+    def test_preview_uses_configured_browser_id(self, window, tmp_path, monkeypatch):
+        from wfp.ui import preview_dialog as preview_module
+
+        src = tmp_path / "浏览器选择.docx"
+        src.write_bytes(b"x")
+        calls = []
+        monkeypatch.setattr(
+            preview_module, "preview_support", lambda: preview_module.PreviewSupport(True)
+        )
+        monkeypatch.setattr(
+            preview_module,
+            "open_docx_preview",
+            lambda p, **kw: calls.append((p, kw)),
+        )
+        window._set_preview_browser("chrome")
+        try:
+            window._preview_file(str(src))
+        finally:
+            window._set_preview_browser("default")
+        assert calls == [(str(src), {"browser_id": "chrome"})]
 
     def test_preview_only_allows_existing_docx(self, window, tmp_path, monkeypatch):
         from wfp.ui import preview_dialog as preview_module
 
-        infos, warnings = [], []
+        infos, warnings, opened = [], [], []
+        monkeypatch.setattr(
+            preview_module, "preview_support", lambda: preview_module.PreviewSupport(True)
+        )
+        monkeypatch.setattr(preview_module, "open_docx_preview", lambda p: opened.append(p))
         monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
         monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a)))
-
-        class NoDialog:
-            def __init__(self, *a, **k):
-                raise AssertionError("dialog must not open for unsupported files")
-
-        monkeypatch.setattr(preview_module, "DocxPreviewDialog", NoDialog)
 
         legacy = tmp_path / "旧格式.doc"
         legacy.write_bytes(b"legacy")
@@ -2010,6 +2071,7 @@ class TestDocxPreviewIntegration:
         assert "仅支持预览 .docx" in infos[0][2] and ".doc / .wps" in infos[0][2]
         assert "仅支持预览 .docx" in infos[1][2]
         assert "仅支持预览 .docx" in infos[2][2]
+        assert opened == []
 
         window._preview_file(str(missing))
         assert warnings and "文件不存在" in warnings[0][2]

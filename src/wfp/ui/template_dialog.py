@@ -146,6 +146,7 @@ class SettingsDialog(QDialog):
     NAV_ICONS = {
         "general": "nav_general.svg",
         "appearance": "nav_appearance.svg",
+        "preview": "nav_preview.svg",
         "templates": "nav_templates.svg",
         "storage": "nav_storage.svg",
         "updates": "nav_updates.svg",
@@ -155,6 +156,7 @@ class SettingsDialog(QDialog):
     NAV_ITEMS = (
         ("general", "常规", ("输出", "目录", "保存", "布局", "帮助", "说明", "重置")),
         ("appearance", "外观", ("外观", "主题", "配色", "颜色", "浅色", "深色", "外观主题")),
+        ("preview", "预览配置", ("预览", "文档", "docx", "浏览器", "按钮", "预览配置")),
         ("templates", "配置模板", ("模板", "保存", "编辑", "参数", "重命名", "删除")),
         ("storage", "模板与迁移", ("目录", "路径", "迁移", "导入", "存储", "旧版")),
         ("updates", "更新管理", ("更新", "检查", "下载", "升级", "自动", "新版", "安装", "github")),
@@ -173,6 +175,8 @@ class SettingsDialog(QDialog):
         on_reset_layout: Optional[Callable[[], None]] = None,
         on_reload_config: Optional[Callable[[], None]] = None,
         on_output_dir_change: Optional[Callable[[], None]] = None,
+        on_preview_change: Optional[Callable[[bool], None]] = None,
+        on_preview_browser_change: Optional[Callable[[str], None]] = None,
         installed_fonts: Optional[List[str]] = None,
         on_help: Optional[Callable[[str, str], None]] = None,
         update_manager: Optional[UpdateManager] = None,
@@ -188,6 +192,8 @@ class SettingsDialog(QDialog):
         self._on_reset_layout = on_reset_layout
         self._on_reload_config = on_reload_config
         self._on_output_dir_change = on_output_dir_change
+        self._on_preview_change = on_preview_change
+        self._on_preview_browser_change = on_preview_browser_change
         self._on_help = on_help or (lambda title, message: None)
         self._installed_fonts = list(installed_fonts or [])
         self._entries: List[dict] = []
@@ -305,6 +311,7 @@ class SettingsDialog(QDialog):
         self.stack.setObjectName("SettingsStack")
         self.general_page = self._build_general_page()
         self.appearance_page = self._build_appearance_page()
+        self.preview_page = self._build_preview_page()
         self.templates_page = self._build_templates_page()
         self.storage_page = self._build_storage_page()
         self.updates_page = self._build_updates_page()
@@ -314,6 +321,7 @@ class SettingsDialog(QDialog):
         self._page_stack = (
             ("general", self.general_page),
             ("appearance", self.appearance_page),
+            ("preview", self.preview_page),
             ("templates", self.templates_page),
             ("storage", self.storage_page),
             ("updates", self.updates_page),
@@ -517,6 +525,114 @@ class SettingsDialog(QDialog):
         layout.addWidget(card)
         layout.addStretch(1)
         return page
+
+    # ---- page: 预览配置 ----
+    def _build_preview_page(self) -> QWidget:
+        from ..platform import browsers as browser_store
+        from .preview_dialog import preview_support
+
+        page = QWidget(self)
+        page.setObjectName("SettingsPage")
+        page_layout = QVBoxLayout(page)
+        page_layout.setContentsMargins(4, 2, 4, 0)
+        page_layout.setSpacing(8)
+        scroll = self._scroll_page(page)
+        content = QWidget()
+        content.setObjectName("SettingsPageContent")
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(2, 4, 8, 12)
+        layout.setSpacing(8)
+        scroll.setWidget(content)
+        page_layout.addWidget(scroll, 1)
+
+        layout.addWidget(self._section_label("预览配置", content))
+        card = self._card(content)
+
+        self.preview_switch = ToggleSwitch(card)
+        self.preview_switch.setObjectName("PreviewEnabledSwitch")
+        self.preview_switch.setChecked(config_store.load_preview_enabled())
+        self.preview_switch.setToolTip("开启后文件列表每行显示「预览」按钮")
+        self.preview_switch.toggled.connect(self._on_preview_toggled)
+        self._setting_row(
+            card,
+            "启用文档预览",
+            "开启后，文件列表每行显示「预览」按钮，右键菜单同步出现「预览文档…」："
+            "离线高保真查看 .docx（按纸张自动分页、字体回退、支持缩放）。"
+            "关闭后隐藏预览入口；修改立即生效并记住。",
+            self.preview_switch,
+            first=True,
+        )
+
+        self.preview_browser_combo = WheelSafeComboBox(card)
+        self.preview_browser_combo.setObjectName("PreviewBrowserCombo")
+        self.preview_browser_combo.setMinimumWidth(240)
+        self.preview_browser_combo.setToolTip("选择打开预览页面的浏览器")
+        self._populate_preview_browser_combo()
+        self.preview_browser_combo.currentIndexChanged.connect(
+            self._on_preview_browser_changed
+        )
+        self._setting_row(
+            card,
+            "预览浏览器",
+            "自动检测本机已安装的浏览器（macOS / Windows 兼容）；"
+            "默认使用系统默认浏览器，也可固定用某个浏览器打开预览页。",
+            self.preview_browser_combo,
+        )
+
+        support = preview_support()
+        detected = browser_store.detect_browsers()
+        if support.supported:
+            status_text = f"可用（已检测到 {len(detected)} 个浏览器）" if detected else "可用"
+        else:
+            status_text = f"不可用：{support.reason}"
+        self.preview_support_chip = QLabel(status_text, card)
+        self.preview_support_chip.setObjectName("SettingValueChip")
+        self._setting_row(
+            card,
+            "系统预览能力",
+            "预览页完全在本机离线渲染，不联网、不调用外部 Office 程序。"
+            "若系统缺少默认浏览器或预览资源，可把预览浏览器指定为已检测到的浏览器。",
+            self.preview_support_chip,
+        )
+
+        layout.addWidget(card)
+        layout.addStretch(1)
+        return page
+
+    def _populate_preview_browser_combo(self) -> None:
+        from ..platform import browsers as browser_store
+
+        combo = self.preview_browser_combo
+        combo.blockSignals(True)
+        combo.clear()
+        default_id = browser_store.default_browser_id()
+        default_name = browser_store.browser_display_name(default_id)
+        if default_name and default_name != "系统默认浏览器":
+            default_label = f"系统默认浏览器（{default_name}）"
+        else:
+            default_label = "系统默认浏览器"
+        combo.addItem(default_label, "default")
+        for browser in browser_store.detect_browsers():
+            combo.addItem(browser.name, browser.id)
+        saved = config_store.load_preview_browser()
+        index = combo.findData(saved)
+        combo.setCurrentIndex(index if index >= 0 else 0)
+        combo.blockSignals(False)
+
+    def _on_preview_toggled(self, checked: bool) -> None:
+        enabled = bool(checked)
+        config_store.save_preview_enabled(enabled)
+        self._log(f"文档预览已{'开启' if enabled else '关闭'}。")
+        if self._on_preview_change is not None:
+            self._on_preview_change(enabled)
+
+    def _on_preview_browser_changed(self, index: int) -> None:
+        browser_id = str(self.preview_browser_combo.itemData(index) or "default")
+        config_store.save_preview_browser(browser_id)
+        label = self.preview_browser_combo.itemText(index) or "系统默认浏览器"
+        self._log(f"预览浏览器已设置为：{label}。")
+        if self._on_preview_browser_change is not None:
+            self._on_preview_browser_change(browser_id)
 
     # ---- page: 软件日志 ----
     def _build_logs_page(self) -> QWidget:

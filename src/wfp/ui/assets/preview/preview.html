@@ -570,20 +570,13 @@
     window.__wfpPaginateMs = paginateMs;
   }
 
-  async function renderDocx(url, options) {
+  async function renderBuffer(buffer, options) {
     options = options || {};
     var started = performance.now();
     try {
       basePageWidth = 0;
       paginateMs = 0;
       window.__wfpPaginateMs = 0;
-      setState("fetching");
-      setStatus("正在加载文档…");
-      var response = await fetch(url);
-      if (!response.ok) {
-        throw new Error("无法读取文档（" + response.status + "）");
-      }
-      var buffer = await response.arrayBuffer();
       if (!buffer || buffer.byteLength === 0) {
         throw new Error("文档内容为空");
       }
@@ -619,18 +612,43 @@
       if (page) {
         basePageWidth = page.offsetWidth / zoom;
       }
+      // 浏览器预览（无缩放工具条）时，窄窗口自动缩到一页宽，避免横向滚动
+      if (basePageWidth > 0 && scroller.clientWidth - 48 < basePageWidth) {
+        fitWidth();
+      }
       window.__wfpRenderMs = Math.round(performance.now() - started);
       window.__wfpPages = pageCount();
       setState("done");
+      return window.__wfpPages;
     } catch (error) {
       var message = error && error.message ? error.message : String(error);
-      setStatus("预览失败：" + message + "\n可点击下方「用系统程序打开」查看原文件。");
+      setStatus("预览失败：" + message + "\n请确认文件是有效的 .docx 文档，或改用系统程序打开原文件。");
       setState("error:" + message);
+      return 0;
+    }
+  }
+
+  async function renderDocx(url, options) {
+    setState("fetching");
+    setStatus("正在加载文档…");
+    try {
+      var response = await fetch(url);
+      if (!response.ok) {
+        throw new Error("无法读取文档（" + response.status + "）");
+      }
+      var buffer = await response.arrayBuffer();
+      return await renderBuffer(buffer, options);
+    } catch (error) {
+      var message = error && error.message ? error.message : String(error);
+      setStatus("预览失败：" + message + "\n请确认文件是有效的 .docx 文档，或改用系统程序打开原文件。");
+      setState("error:" + message);
+      return 0;
     }
   }
 
   window.wfpPreview = {
     render: renderDocx,
+    renderBuffer: renderBuffer,
     setZoom: setZoom,
     zoomStep: zoomStep,
     fitWidth: fitWidth,

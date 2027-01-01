@@ -1,62 +1,118 @@
-"""In-app DOCX preview dialog (docx-preview + Qt WebEngine, fully offline)."""
+"""High-fidelity DOCX preview rendered offline by docx-preview in the system browser.
+
+Why not embed Qt WebEngine: QtWebEngineCore bundles Chromium (~286 MB binary +
+~44 MB locales + QtQuick/QtQml dependencies), which grew the app bundle from
+~110 MB to ~600 MB and spawns a separate renderer process per preview. Instead
+we generate a self-contained local HTML page (docx-preview + jszip are bundled in
+`assets/preview`) and open it in the user's default browser: same rendering
+quality, zero extra package size and no additional memory in the app process.
+"""
 
 from __future__ import annotations
 
+import base64
+import html
+import json
 import os
+import shutil
+import sys
+import tempfile
+import time
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QCoreApplication, QEvent, Qt, QTimer, QUrl
+from PySide6.QtCore import QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
+
+from ..platform.browsers import (
+    browser_display_name,
+    detect_browsers,
+    find_browser,
+    launch_browser,
 )
-
-from .theme import (
-    ASSETS_DIR,
-    apply_window_theme,
-    current_theme_id,
-    set_titlebar_sync_enabled,
-    theme_mode,
-    tokens_for,
-)
-from .tooltip import set_bubble_tooltips_enabled
-from .widgets import ElidedLabel
-
-try:  # pragma: no cover - availability depends on how Qt is packaged
-    from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
-    from PySide6.QtWebEngineWidgets import QWebEngineView
-
-    WEBENGINE_IMPORT_ERROR: Optional[str] = None
-except Exception as exc:  # noqa: BLE001
-    QWebEnginePage = None  # type: ignore[assignment]
-    QWebEngineSettings = None  # type: ignore[assignment]
-    QWebEngineView = None  # type: ignore[assignment]
-    WEBENGINE_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
-
-    class _MissingWebEnginePage:  # type: ignore[no-redef]
-        pass
-
-    QWebEnginePage = _MissingWebEnginePage  # type: ignore[assignment]
-    QWebEngineSettings = _MissingWebEnginePage  # type: ignore[assignment]
-    QWebEngineView = _MissingWebEnginePage  # type: ignore[assignment]
+from .theme import ASSETS_DIR
 
 PREVIEW_ASSETS_DIR = ASSETS_DIR / "preview"
 PREVIEW_HTML_PATH = PREVIEW_ASSETS_DIR / "preview.html"
+_PREVIEW_JS = ("jszip.min.js", "docx-preview.min.js")
+# 固定缓存目录：每次预览覆盖同一个 preview.html，避免临时文件越积越多
+PREVIEW_CACHE_DIR = Path(tempfile.gettempdir()) / "wfp-preview"
 
-_RENDER_TIMEOUT_MS = 60_000
+_BOOTSTRAP_SCRIPT = """<script>
+(function () {
+  var b64 = window.__wfpDocxBase64 || "";
+  if (!window.wfpPreview || !b64) { return; }
+  var binary = atob(b64);
+  var bytes = new Uint8Array(binary.length);
+  for (var i = 0; i < binary.length; i++) { bytes[i] = binary.charCodeAt(i); }
+  window.__wfpDocxBase64 = "";
+  window.wfpPreview.renderBuffer(bytes.buffer);
+})();
+</script>"""
+
+
+@dataclass(frozen=True)
+class PreviewSupport:
+    """Result of the system-capability probe for browser-based preview."""
+
+    supported: bool
+    reason: str = ""
+
+
+def _has_default_browser() -> bool:
+    """Platform-specific check that a program able to open a local HTML file exists."""
+    if sys.platform == "darwin":
+        return os.path.exists("/usr/bin/open")
+    if sys.platform.startswith("win"):
+        # 默认浏览器通过 http 协议处理器注册；缺失时 ShellExecute 无法打开页面
+        try:
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"http\shell\open\command") as key:
+                winreg.QueryValue(key, None)
+            return True
+        except OSError:
+            return False
+    # Linux / BSD：需要图形会话，并且存在 xdg-open / gio / sensible-browser / $BROWSER 之一
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    return bool(
+        shutil.which("xdg-open")
+        or shutil.which("gio")
+        or shutil.which("sensible-browser")
+        or os.environ.get("BROWSER")
+    )
+
+
+def detect_preview_support() -> PreviewSupport:
+    """Probe whether this machine can render + open the offline preview page."""
+    for required in (PREVIEW_HTML_PATH, *(PREVIEW_ASSETS_DIR / n for n in _PREVIEW_JS)):
+        if not required.is_file():
+            return PreviewSupport(False, "缺少预览渲染资源")
+    temp_root = Path(tempfile.gettempdir())
+    if not temp_root.is_dir() or not os.access(temp_root, os.W_OK):
+        return PreviewSupport(False, "临时目录不可写，无法生成预览页")
+    if not _has_default_browser() and not detect_browsers():
+        if sys.platform == "darwin":
+            return PreviewSupport(False, "系统未找到文件打开程序")
+        if sys.platform.startswith("win"):
+            return PreviewSupport(False, "系统未检测到默认浏览器，也未找到已安装的浏览器")
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return PreviewSupport(False, "当前无图形桌面环境")
+        return PreviewSupport(False, "系统未检测到可用浏览器")
+    return PreviewSupport(True)
+
+
+@lru_cache(maxsize=1)
+def preview_support() -> PreviewSupport:
+    """Cached capability result for UI enable/disable decisions."""
+    return detect_preview_support()
 
 
 def is_previewable_docx(path: str) -> bool:
-    """Only .docx files are rendered in-app (legacy .doc/.wps need conversion first)."""
+    """Only .docx files can be previewed (legacy .doc/.wps need conversion first)."""
     return str(path).lower().endswith(".docx") and Path(path).is_file()
 
 
@@ -68,341 +124,83 @@ def preview_html_url() -> QUrl:
     return QUrl.fromLocalFile(str(PREVIEW_HTML_PATH))
 
 
-class _PreviewPage(QWebEnginePage):
-    """Block navigation away from the local preview shell; open web links externally."""
-
-    def acceptNavigationRequest(self, url: QUrl, nav_type, is_main_frame) -> bool:  # noqa: N802
-        if url.isLocalFile():
-            try:
-                if Path(url.toLocalFile()).resolve() == PREVIEW_HTML_PATH.resolve():
-                    return True
-            except OSError:
-                return False
-            return False
-        if url.scheme() in ("http", "https", "mailto"):
-            QDesktopServices.openUrl(url)
-        return False
+def _js_string(value: str) -> str:
+    # 避免文件名中的 </script> 提前闭合内联脚本
+    return json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
 
 
-class DocxPreviewDialog(QDialog):
-    """High-fidelity DOCX preview: filename header, zoom toolbar, WebEngine canvas, footer."""
+def build_preview_html(path: str) -> str:
+    """Return a self-contained preview page with the docx embedded as base64.
 
-    def __init__(self, parent: Optional[QWidget], *, path: str):
-        super().__init__(parent)
-        self.setObjectName("DocxPreviewDialog")
-        # 原生标题栏与对话框内容底色的主题 token 保持一致
-        self.setProperty("wfpTitlebarBg", "surface")
-        self.setWindowTitle("文档预览")
-        self._path = str(path)
-        self.view: Optional[QWidget] = None
-        self._started = False
-        self._filters_suspended = False
-        self._frame: Optional[QFrame] = None
-        self._frame_layout: Optional[QVBoxLayout] = None
-        self._placeholder: Optional[QLabel] = None
-        self._poll_timer = QTimer(self)
-        self._poll_timer.setInterval(80)
-        self._poll_timer.timeout.connect(self._poll_render_state)
-        self._elapsed_ms = 0
+    Browsers block `fetch(file://...)` from a `file://` page (opaque origin), so the
+    document is inlined instead of referenced — no local HTTP server is needed.
+    """
+    docx_path = Path(path)
+    if not PREVIEW_HTML_PATH.is_file():
+        raise RuntimeError("缺少预览渲染资源（preview.html），请重新安装软件")
+    template = PREVIEW_HTML_PATH.read_text(encoding="utf-8")
+    name = docx_path.name
+    encoded = base64.b64encode(docx_path.read_bytes()).decode("ascii")
+    injected = (
+        f'<script>window.__wfpDocxBase64 = "{encoded}"; '
+        f"window.__wfpDocxName = {_js_string(name)}; "
+        f"document.title = {_js_string(name + ' - 文档预览')};</script>\n"
+        + _BOOTSTRAP_SCRIPT
+    )
+    page = template.replace(
+        "<title>文档预览</title>", f"<title>{html.escape(name)}</title>", 1
+    )
+    marker = "</body>"
+    index = page.rfind(marker)
+    if index == -1:
+        return page + injected
+    return page[:index] + injected + "\n" + page[index:]
 
-        self.resize(980, 760)
-        self.setMinimumSize(720, 520)
-        self._build_ui()
 
-    # ------------------------------------------------------------------ UI
-    def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(16, 14, 16, 12)
-        root.setSpacing(10)
-
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(10)
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        title = ElidedLabel(Path(self._path).name, self)
-        title.setObjectName("PreviewTitle")
-        title.setToolTip(self._path)
-        self.status_label = QLabel("正在加载文档…", self)
-        self.status_label.setObjectName("PreviewStatus")
-        title_box.addWidget(title)
-        title_box.addWidget(self.status_label)
-        header.addLayout(title_box, 1)
-
-        self.zoom_out_btn = self._tool_button("−")
-        self.zoom_out_btn.setToolTip("缩小")
-        self.zoom_out_btn.clicked.connect(lambda: self._zoom_step(-0.1))
-        self.zoom_label = QLabel("100%", self)
-        self.zoom_label.setObjectName("PreviewZoom")
-        self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.zoom_label.setFixedWidth(44)
-        self.zoom_in_btn = self._tool_button("+")
-        self.zoom_in_btn.setToolTip("放大")
-        self.zoom_in_btn.clicked.connect(lambda: self._zoom_step(0.1))
-        self.fit_btn = self._tool_button("适应宽度")
-        self.fit_btn.setToolTip("按当前窗口宽度缩放页面")
-        self.fit_btn.clicked.connect(self._fit_width)
-        self._set_zoom_enabled(False)
-        for widget in (self.zoom_out_btn, self.zoom_label, self.zoom_in_btn, self.fit_btn):
-            header.addWidget(widget)
-        root.addLayout(header)
-
-        frame = QFrame(self)
-        frame.setObjectName("PreviewFrame")
-        frame_layout = QVBoxLayout(frame)
-        frame_layout.setContentsMargins(0, 0, 0, 0)
-        frame_layout.setSpacing(0)
-        self._frame = frame
-        self._frame_layout = frame_layout
-        available = self._webengine_available()
-        hint = QLabel(
-            "正在加载文档…"
-            if available
-            else (
-                "当前环境不支持内置文档预览（缺少 Qt WebEngine 组件）。\n"
-                "可点击下方「用系统程序打开」查看原文件。"
-            ),
-            frame,
-        )
-        hint.setObjectName("PreviewFallback")
-        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hint.setWordWrap(True)
-        hint.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        frame_layout.addWidget(hint)
-        self._placeholder = hint
-        root.addWidget(frame, 1)
-
-        footer = QHBoxLayout()
-        footer.setContentsMargins(0, 0, 0, 0)
-        footer.setSpacing(10)
-        hint = QLabel("高保真预览（基于 docx-preview，本地渲染，不调用外部程序）", self)
-        hint.setObjectName("PreviewHint")
-        footer.addWidget(hint)
-        footer.addStretch(1)
-
-        open_btn = QPushButton("用系统程序打开", self)
-        open_btn.setObjectName("GhostButton")
-        open_btn.setMinimumHeight(28)
-        open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        open_btn.setToolTip("使用系统默认程序打开原文档")
-        open_btn.clicked.connect(self._open_externally)
-        footer.addWidget(open_btn)
-
-        close_btn = QPushButton("关闭", self)
-        close_btn.setMinimumWidth(84)
-        close_btn.setMinimumHeight(28)
-        close_btn.setAutoDefault(False)
-        close_btn.clicked.connect(self.accept)
-        footer.addWidget(close_btn)
-        root.addLayout(footer)
-
-    def _tool_button(self, text: str) -> QPushButton:
-        button = QPushButton(text, self)
-        button.setObjectName("GhostButton")
-        button.setMinimumHeight(26)
-        button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        return button
-
-    @staticmethod
-    def _webengine_available() -> bool:
-        return WEBENGINE_IMPORT_ERROR is None and PREVIEW_HTML_PATH.is_file()
-
-    def _build_web_view(self) -> None:
-        assert self._frame is not None and self._frame_layout is not None
-        if self._placeholder is not None:
-            self._placeholder.hide()
-            self._frame_layout.removeWidget(self._placeholder)
-            self._placeholder.deleteLater()
-            self._placeholder = None
-        view = QWebEngineView(self._frame)
-        view.setObjectName("PreviewView")
-        page = _PreviewPage(view)
-        view.setPage(page)
-        settings = view.settings()
-        settings.setAttribute(
-            QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True
-        )
-        settings.setAttribute(
-            QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, False
-        )
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanOpenWindows, False)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, False)
-        view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        view.loadFinished.connect(self._on_load_finished)
-        self._frame_layout.addWidget(view)
-        self.view = view
-
-    # ------------------------------------------------------------------ lifecycle
-    def showEvent(self, event) -> None:  # noqa: N802
-        super().showEvent(event)
-        # 应用级事件过滤器已暂时摘除（与 WebEngine 冲突），标题栏颜色在此显式应用
-        apply_window_theme(self, current_theme_id())
-        if not self._started:
-            self._started = True
-            QTimer.singleShot(0, self._start_preview)
-
-    def closeEvent(self, event) -> None:  # noqa: N802
-        self._cleanup_web_view()
-        super().closeEvent(event)
-
-    def done(self, result: int) -> None:
-        self._cleanup_web_view()
-        super().done(result)
-
-    def _suspend_app_filters(self) -> None:
-        app = QApplication.instance()
-        if app is None or self._filters_suspended:
-            return
-        # Qt WebEngine 与 Python 层应用事件过滤器不兼容，视图存活期间先摘除
-        set_bubble_tooltips_enabled(app, False)
-        set_titlebar_sync_enabled(app, False)
-        self._filters_suspended = True
-
-    def _resume_app_filters(self) -> None:
-        app = QApplication.instance()
-        if app is None or not self._filters_suspended:
-            return
-        set_bubble_tooltips_enabled(app, True)
-        set_titlebar_sync_enabled(app, True)
-        self._filters_suspended = False
-
-    def _cleanup_web_view(self) -> None:
-        self._poll_timer.stop()
-        view = self.view
-        self.view = None
-        if view is not None:
-            page = view.page()
-            try:
-                view.stop()
-            except Exception:  # noqa: BLE001
-                pass
-            view.hide()
-            view.close()
-            if page is not None:
-                page.deleteLater()
-            view.deleteLater()
-            app = QApplication.instance()
-            if app is not None:
-                QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-                app.processEvents()
-        self._resume_app_filters()
-
-    def _start_preview(self) -> None:
-        if not self._webengine_available():
-            self._set_status("内置预览不可用", error=True)
-            return
-        self._suspend_app_filters()
+def write_preview_page(path: str) -> Path:
+    """Write the preview page (and copy JS libs once) into the preview cache dir."""
+    cache = Path(PREVIEW_CACHE_DIR)
+    cache.mkdir(parents=True, exist_ok=True)
+    for name in _PREVIEW_JS:
+        src = PREVIEW_ASSETS_DIR / name
+        dst = cache / name
         try:
-            self._build_web_view()
-        except Exception as exc:  # noqa: BLE001
-            self._resume_app_filters()
-            if self._placeholder is not None:
-                self._placeholder.setText(f"预览组件初始化失败：{exc}")
-            self._set_status("预览组件初始化失败", error=True)
-            return
-        if self.view is None:
-            self._set_status("内置预览不可用", error=True)
-            return
-        self.view.load(preview_html_url())
+            if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+                shutil.copyfile(src, dst)
+        except OSError:
+            if not dst.exists():
+                raise
+    target = cache / "preview.html"
+    tmp = cache / f"preview.{os.getpid()}.tmp"
+    tmp.write_text(build_preview_html(path), encoding="utf-8")
+    os.replace(tmp, target)
+    return target
 
-    def _on_load_finished(self, ok: bool) -> None:
-        if self.view is None:
-            return
-        if not ok:
-            self._set_status("预览组件加载失败", error=True)
-            return
-        tokens = tokens_for(current_theme_id())
-        dark = theme_mode(current_theme_id()) == "dark"
-        shadow = "rgba(0, 0, 0, 0.45)" if dark else "rgba(15, 23, 42, 0.16)"
-        theme_script = (
-            "window.wfpPreview.applyTheme({canvasBg: %r, canvasFg: %r, pageShadow: %r});"
-            % (tokens["app_bg"], tokens["text_muted"], shadow)
-        )
-        self._run_js(theme_script)
-        self._set_status("正在渲染文档…")
-        self._elapsed_ms = 0
-        self._run_js(
-            "window.wfpPreview.render(%r);" % preview_file_url(self._path)
-        )
-        self._poll_timer.start()
 
-    # ------------------------------------------------------------------ JS bridge
-    def _run_js(self, script: str, callback=None) -> None:
-        if self.view is None:
-            return
-        page = self.view.page()
-        if page is None:
-            return
-        if callback is None:
-            page.runJavaScript(script)
-        else:
-            page.runJavaScript(script, 0, callback)
+def open_docx_preview(path: str, browser_id: Optional[str] = None) -> Path:
+    """Generate the offline preview page and open it in the chosen browser.
 
-    def _poll_render_state(self) -> None:
-        if self.view is None:
-            self._poll_timer.stop()
-            return
-        self._elapsed_ms += self._poll_timer.interval()
-        if self._elapsed_ms > _RENDER_TIMEOUT_MS:
-            self._poll_timer.stop()
-            self._set_status("渲染超时，文档可能过大，请改用系统程序打开", error=True)
-            return
-        self._run_js("window.__wfpState || ''", self._on_render_state)
+    ``browser_id`` selects a specific installed browser (see
+    :mod:`wfp.platform.browsers`); empty/"default" uses the system default
+    browser via the OS opener.
+    """
+    support = preview_support()
+    if not support.supported:
+        raise RuntimeError(support.reason or "当前系统不支持文档预览")
+    page = write_preview_page(path)
+    url = QUrl.fromLocalFile(str(page))
+    # 加版本参数，避免浏览器复用旧 preview.html 的缓存
+    url.setQuery(f"v={time.time_ns()}")
+    browser = find_browser(browser_id)
+    if browser is not None:
+        if not launch_browser(browser, url.toString()):
+            raise RuntimeError(f"无法使用 {browser.name} 打开预览页")
+        return page
+    if not QDesktopServices.openUrl(url):
+        raise RuntimeError("无法调用系统默认浏览器打开预览页")
+    return page
 
-    def _on_render_state(self, state) -> None:
-        text = str(state or "")
-        if text.startswith("error"):
-            self._poll_timer.stop()
-            message = text.split(":", 1)[1].strip() if ":" in text else ""
-            self._set_status(
-                f"预览失败：{message}" if message else "预览失败", error=True
-            )
-            return
-        if text != "done":
-            return
-        self._poll_timer.stop()
-        self._run_js("window.wfpPreview.pageCount()", self._on_pages_ready)
 
-    def _on_pages_ready(self, pages) -> None:
-        try:
-            count = int(pages or 0)
-        except (TypeError, ValueError):
-            count = 0
-        self._set_status(f"共 {count} 页" if count else "渲染完成")
-        self._set_zoom_enabled(True)
-        self._run_js("window.wfpPreview.fitWidth()", self._on_zoom_changed)
-
-    def _on_zoom_changed(self, scale) -> None:
-        try:
-            value = float(scale)
-        except (TypeError, ValueError):
-            value = 1.0
-        self.zoom_label.setText(f"{round(value * 100)}%")
-
-    def _zoom_step(self, delta: float) -> None:
-        if self.view is None:
-            return
-        self._run_js(f"window.wfpPreview.zoomStep({delta})", self._on_zoom_changed)
-
-    def _fit_width(self) -> None:
-        if self.view is None:
-            return
-        self._run_js("window.wfpPreview.fitWidth()", self._on_zoom_changed)
-
-    # ------------------------------------------------------------------ helpers
-    def _set_zoom_enabled(self, enabled: bool) -> None:
-        for button in (self.zoom_out_btn, self.zoom_in_btn, self.fit_btn):
-            button.setEnabled(enabled)
-
-    def _set_status(self, text: str, *, error: bool = False) -> None:
-        self.status_label.setText(text)
-        if error:
-            tokens = tokens_for(current_theme_id())
-            self.status_label.setStyleSheet(f"color: {tokens.get('danger', '#DC2626')};")
-        else:
-            self.status_label.setStyleSheet("")
-
-    def _open_externally(self) -> None:
-        if os.path.exists(self._path):
-            QDesktopServices.openUrl(QUrl.fromLocalFile(self._path))
+def preview_browser_label(browser_id: Optional[str]) -> str:
+    """Display label for the chosen preview browser (used in tooltips/logs)."""
+    return browser_display_name(browser_id)

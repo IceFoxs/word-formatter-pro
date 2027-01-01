@@ -100,6 +100,9 @@ class MainWindow(QMainWindow):
         self.font_resolver = FontResolver(self.installed_fonts)
         config, source = load_initial_config()
         self._session_output_dir: Optional[Path] = None
+        # 预览功能由「设置 → 预览配置」控制：默认关闭，开启后列表才出现「预览」按钮
+        self._preview_enabled = config_store.load_preview_enabled()
+        self._preview_browser_id = config_store.load_preview_browser()
 
         self._configure_geometry()
         # 合并高频刷新：窗口 resize / 侧栏收起展开后的布局与原生标题栏贴齐，
@@ -920,6 +923,8 @@ class MainWindow(QMainWindow):
             on_reset_layout=self._reset_layout,
             on_reload_config=self._reload_config_from_disk,
             on_output_dir_change=self._on_output_dir_setting_changed,
+            on_preview_change=self._set_preview_enabled,
+            on_preview_browser_change=self._set_preview_browser,
             installed_fonts=self.installed_fonts,
             on_help=self._on_help,
             update_manager=self.update_manager,
@@ -1103,12 +1108,21 @@ class MainWindow(QMainWindow):
         process_btn.setToolTip("仅用当前参数处理这个文档")
         process_btn.clicked.connect(lambda _=False, p=path: self._process_single_file(p))
 
-        preview_btn = QPushButton("预览", holder)
-        preview_btn.setObjectName("LinkButton")
-        preview_btn.setFixedHeight(24)
-        preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        preview_btn.setToolTip("高保真预览该文档（支持 .docx）")
-        preview_btn.clicked.connect(lambda _=False, p=path: self._preview_file(p))
+        preview_btn = None
+        if self._preview_enabled:
+            preview_btn = QPushButton("预览", holder)
+            preview_btn.setObjectName("LinkButton")
+            preview_btn.setFixedHeight(24)
+            preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            from .preview_dialog import preview_support
+
+            support = preview_support()
+            if support.supported:
+                preview_btn.setToolTip("高保真预览该文档（支持 .docx，使用系统浏览器打开）")
+            else:
+                preview_btn.setEnabled(False)
+                preview_btn.setToolTip(f"当前系统不支持预览：{support.reason}")
+            preview_btn.clicked.connect(lambda _=False, p=path: self._preview_file(p))
 
         btn = QPushButton("详情", holder)
         btn.setObjectName("LinkButton")
@@ -1125,13 +1139,36 @@ class MainWindow(QMainWindow):
         remove_btn.clicked.connect(lambda _=False, p=path: self._remove_file_path(p))
 
         layout.addWidget(process_btn)
-        layout.addWidget(preview_btn)
+        if preview_btn is not None:
+            layout.addWidget(preview_btn)
         layout.addWidget(btn)
         layout.addWidget(remove_btn)
         holder.process_btn = process_btn
         holder.preview_btn = preview_btn
         holder.remove_btn = remove_btn
         return holder
+
+    def _set_preview_enabled(self, enabled: bool) -> None:
+        """设置「预览配置」的启用开关变化后，即时刷新所有行的操作列。"""
+        enabled = bool(enabled)
+        if enabled == self._preview_enabled:
+            return
+        self._preview_enabled = enabled
+        self.file_list.setUpdatesEnabled(False)
+        try:
+            for row in range(self.file_list.rowCount()):
+                path = self._row_file_path(row)
+                if not path:
+                    continue
+                self.file_list.setCellWidget(row, 2, self._build_row_actions(path))
+        finally:
+            self.file_list.setUpdatesEnabled(True)
+        if self.is_processing:
+            self._set_row_actions_enabled(False)
+
+    def _set_preview_browser(self, browser_id: str) -> None:
+        """设置「预览配置」的预览浏览器（default 表示系统默认浏览器）。"""
+        self._preview_browser_id = str(browser_id or "default").strip().lower() or "default"
 
     def _set_row_actions_enabled(self, enabled: bool) -> None:
         """批量/单独处理期间禁用每行的「处理」「移除」，避免并发与行变动。"""
@@ -1264,8 +1301,15 @@ class MainWindow(QMainWindow):
         act_process_this = menu.addAction("单独处理该文件")
         act_process_this.setEnabled(not self.is_processing)
         act_process_this.triggered.connect(lambda _=False, p=path: self._process_single_file(p))
-        act_preview = menu.addAction("预览文档…")
-        act_preview.triggered.connect(lambda _=False, p=path: self._preview_file(p))
+        if self._preview_enabled:
+            act_preview = menu.addAction("预览文档…")
+            from .preview_dialog import preview_support
+
+            preview_state = preview_support()
+            act_preview.setEnabled(preview_state.supported)
+            if not preview_state.supported:
+                act_preview.setToolTip(f"当前系统不支持预览：{preview_state.reason}")
+            act_preview.triggered.connect(lambda _=False, p=path: self._preview_file(p))
         act_detail = menu.addAction("查看处理详情…")
         act_detail.triggered.connect(lambda _=False, p=path: self._show_file_detail(p))
         menu.addSeparator()
@@ -1309,9 +1353,19 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _preview_file(self, path: str) -> None:
-        """高保真预览 .docx 原文档（docx-preview + WebEngine，本地离线渲染）。"""
+        """高保真预览 .docx 原文档：生成本地离线预览页并用系统浏览器打开。"""
         if not path or not Path(path).is_file():
             QMessageBox.warning(self, "文档预览", f"文件不存在：\n{path}")
+            return
+        from .preview_dialog import open_docx_preview, preview_support
+
+        support = preview_support()
+        if not support.supported:
+            QMessageBox.information(
+                self,
+                "文档预览",
+                f"当前系统不支持文档预览：{support.reason}。\n可使用系统程序打开原文件。",
+            )
             return
         ext = os.path.splitext(path)[1].lower()
         if ext != ".docx":
@@ -1321,10 +1375,10 @@ class MainWindow(QMainWindow):
                 message = "当前仅支持预览 .docx 文档。"
             QMessageBox.information(self, "文档预览", message)
             return
-        from .preview_dialog import DocxPreviewDialog
-
-        dialog = DocxPreviewDialog(self, path=path)
-        dialog.exec()
+        try:
+            open_docx_preview(path, browser_id=self._preview_browser_id)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.warning(self, "文档预览", f"无法打开文档预览：\n{exc}")
 
     # ------------------------------------------------------------------ processing
     def _prepare_output_dir(self) -> Optional[Path]:

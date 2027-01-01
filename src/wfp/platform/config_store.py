@@ -306,6 +306,42 @@ def save_output_dir_setting(path: Optional[str]) -> Path:
     return save_ui_preferences(prefs)
 
 
+def load_preview_enabled() -> bool:
+    """文档预览是否开启（设置 → 预览配置）；默认关闭，开启后列表才显示「预览」按钮。"""
+    value = load_ui_preferences().get("preview_enabled", False)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return False
+
+
+def save_preview_enabled(enabled: bool) -> Path:
+    prefs = load_ui_preferences()
+    prefs["preview_enabled"] = bool(enabled)
+    return save_ui_preferences(prefs)
+
+
+def load_preview_browser() -> str:
+    """预览使用的浏览器 id（"default" 表示系统默认浏览器）。"""
+    value = load_ui_preferences().get("preview_browser")
+    if isinstance(value, str) and value.strip():
+        return value.strip().lower()
+    return "default"
+
+
+def save_preview_browser(browser_id: Optional[str]) -> Path:
+    prefs = load_ui_preferences()
+    normalized = str(browser_id or "").strip().lower()
+    if not normalized or normalized == "default":
+        prefs.pop("preview_browser", None)
+    else:
+        prefs["preview_browser"] = normalized
+    return save_ui_preferences(prefs)
+
+
 def resolved_output_dir() -> Path:
     """Effective output directory: saved setting if present, else the default."""
     setting = load_output_dir_setting()

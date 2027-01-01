@@ -333,9 +333,17 @@ class TestSettingsLayout:
         )
         dialog.show()
         labels = _nav_labels(dialog)
-        assert labels == ["常规", "外观", "配置模板", "模板与迁移", "更新管理", "软件日志", "关于"]
+        assert labels == ["常规", "外观", "预览配置", "配置模板", "模板与迁移", "更新管理", "软件日志", "关于"]
         assert dialog.stack.currentIndex() == 0
-        for label, index in (("外观", 1), ("配置模板", 2), ("模板与迁移", 3), ("更新管理", 4), ("软件日志", 5), ("关于", 6)):
+        for label, index in (
+            ("外观", 1),
+            ("预览配置", 2),
+            ("配置模板", 3),
+            ("模板与迁移", 4),
+            ("更新管理", 5),
+            ("软件日志", 6),
+            ("关于", 7),
+        ):
             dialog.nav_list.setCurrentRow(_nav_row(dialog, label))
             assert dialog.stack.currentIndex() == index
         assert dialog.nav_list.width() > 150
@@ -402,7 +410,11 @@ class TestSettingsLayout:
         dialog.show()
         dialog.search_edit.setText("迁移")
         assert _nav_labels(dialog, visible_only=True) == ["模板与迁移"]
-        assert dialog.stack.currentIndex() == 3
+        assert dialog.stack.currentIndex() == 4
+
+        dialog.search_edit.setText("预览")
+        assert _nav_labels(dialog, visible_only=True) == ["预览配置"]
+        assert dialog.stack.currentIndex() == 2
 
         dialog.search_edit.setText("主题")
         assert _nav_labels(dialog, visible_only=True) == ["外观"]
@@ -416,7 +428,7 @@ class TestSettingsLayout:
 
         dialog.search_edit.setText("")
         assert _nav_labels(dialog, visible_only=True) == [
-            "常规", "外观", "配置模板", "模板与迁移", "更新管理", "软件日志", "关于",
+            "常规", "外观", "预览配置", "配置模板", "模板与迁移", "更新管理", "软件日志", "关于",
         ]
         dialog.close()
 
@@ -463,6 +475,96 @@ class TestOutputDirectorySetting:
         dialog.close()
 
 
+class TestPreviewSettings:
+    """设置 → 预览配置：启用开关与预览浏览器选择（写入 ui.json，并回调主窗口）。"""
+
+    def _prepare(self, tmp_path, monkeypatch):
+        from wfp.platform import browsers as browser_module
+
+        hs_dir = tmp_path / "hs-words"
+        monkeypatch.setattr(config_store, "app_home_dir", lambda: hs_dir)
+        monkeypatch.setattr(config_store, "ui_prefs_path", lambda: hs_dir / "ui.json")
+        detected = [
+            browser_module.Browser("chrome", "Google Chrome", "/Applications/Google Chrome.app"),
+            browser_module.Browser("firefox", "Firefox", "/Applications/Firefox.app"),
+        ]
+        monkeypatch.setattr(browser_module, "detect_browsers", lambda: detected)
+        monkeypatch.setattr(browser_module, "default_browser_id", lambda: "chrome")
+        from wfp.ui import preview_dialog as preview_module
+
+        monkeypatch.setattr(
+            preview_module, "preview_support", lambda: preview_module.PreviewSupport(True)
+        )
+        return hs_dir
+
+    def test_preview_disabled_by_default_and_toggle_persists(self, qapp, tpl_dir, tmp_path, monkeypatch):
+        from wfp.ui import preview_dialog as preview_module
+
+        # 面板内按需引用 preview_support，需保证 patch 生效
+        monkeypatch.setattr(
+            preview_module, "preview_support", lambda: preview_module.PreviewSupport(True)
+        )
+        hs_dir = self._prepare(tmp_path, monkeypatch)
+        events, logs = [], []
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+            log_callback=logs.append,
+            on_preview_change=lambda enabled: events.append(("preview", enabled)),
+            on_preview_browser_change=lambda bid: events.append(("browser", bid)),
+        )
+        dialog.show()
+        assert dialog.preview_switch.isChecked() is False
+        assert "系统默认浏览器（Google Chrome）" == dialog.preview_browser_combo.itemText(0)
+        assert [
+            dialog.preview_browser_combo.itemText(i)
+            for i in range(dialog.preview_browser_combo.count())
+        ] == ["系统默认浏览器（Google Chrome）", "Google Chrome", "Firefox"]
+        assert dialog.preview_browser_combo.currentData() == "default"
+
+        dialog.preview_switch.setChecked(True)
+        assert config_store.load_preview_enabled() is True
+        prefs = json.loads((hs_dir / "ui.json").read_text(encoding="utf-8"))
+        assert prefs["preview_enabled"] is True
+        assert events == [("preview", True)]
+        assert any("开启" in line for line in logs)
+
+        dialog.preview_switch.setChecked(False)
+        assert config_store.load_preview_enabled() is False
+        assert events[-1] == ("preview", False)
+
+        # 选择浏览器：写入 ui.json 并回调浏览器 id；切回默认时清除配置
+        dialog.preview_browser_combo.setCurrentIndex(
+            dialog.preview_browser_combo.findData("firefox")
+        )
+        assert config_store.load_preview_browser() == "firefox"
+        assert events[-1] == ("browser", "firefox")
+        assert json.loads((hs_dir / "ui.json").read_text(encoding="utf-8"))["preview_browser"] == "firefox"
+        dialog.preview_browser_combo.setCurrentIndex(0)
+        assert config_store.load_preview_browser() == "default"
+        assert events[-1] == ("browser", "default")
+        assert "preview_browser" not in json.loads((hs_dir / "ui.json").read_text(encoding="utf-8"))
+        dialog.close()
+
+    def test_preview_settings_restore_saved_values(self, qapp, tpl_dir, tmp_path, monkeypatch):
+        from wfp.ui import preview_dialog as preview_module
+
+        monkeypatch.setattr(
+            preview_module, "preview_support", lambda: preview_module.PreviewSupport(True)
+        )
+        self._prepare(tmp_path, monkeypatch)
+        config_store.save_preview_enabled(True)
+        config_store.save_preview_browser("firefox")
+        dialog = SettingsDialog(
+            current_config_provider=lambda: dict(DEFAULT_CONFIG),
+            apply_callback=lambda name: None,
+        )
+        dialog.show()
+        assert dialog.preview_switch.isChecked() is True
+        assert dialog.preview_browser_combo.currentData() == "firefox"
+        dialog.close()
+
+
 class TestAboutPage:
     def test_about_page_shows_version_info(self, qapp, tpl_dir):
         from wfp import version
@@ -474,7 +576,7 @@ class TestAboutPage:
         dialog.show()
         dialog.search_edit.setText("版本")
         assert _nav_labels(dialog, visible_only=True) == ["关于"]
-        assert dialog.stack.currentIndex() == 6
+        assert dialog.stack.currentIndex() == 7
 
         assert dialog.about_version_chip.text() == f"v{version.__version__}"
         assert dialog.about_info_labels["版本"].text() == f"v{version.__version__}"
