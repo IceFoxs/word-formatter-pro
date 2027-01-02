@@ -191,11 +191,13 @@ cat /tmp/smoke_gui.txt        # 期望输出 OK
 dist/wfp-cli format sample.txt -o out/
 ```
 
+日常测试见 `.github/workflows/test.yml`：每次 `push` / `pull_request`（以及手动 `workflow_dispatch`）都会在 `macos-15-intel`、`macos-15`、`windows-latest` 上执行版本号一致性校验 + 全量测试，不构建安装包；提交阶段就能拦住会卡住打包的问题。
+
 CI 工作流见 `.github/workflows/build.yml`：
 
 - 触发：**仅在发布 GitHub Release（`release: published`）时自动执行**；普通 `push` / PR 不再触发构建。另保留手动 `workflow_dispatch`（可填版本号）用于补打或重跑。
 - 版本号：发布 Release 时自动取 Release 标签（如 `v1.0.0` → `1.0.0`）并写入 `version.py` / `pyproject.toml` / Windows 版本资源 / Inno Setup / README；手动触发未填版本时执行 `--check` 校验版本号一致性。
-- 矩阵：`macos-15-intel`（Intel x86_64）、`windows-latest`（x64）；暂不构建 macOS Apple Silicon（arm64）版本，arm64 由独立手动工作流构建。
+- 矩阵：`macos-15-intel`（Intel x86_64）、`macos-15`（Apple Silicon arm64）、`windows-latest`（x64）。
 - 每个平台依次执行：安装依赖 → 跑全量测试（离屏 Qt）→ 构建安装包（macOS：`.app` / `wfp-cli` / `.dmg`；Windows：`WordFormatterPro.exe` / `wfp-cli.exe` / 便携 zip / Inno Setup 安装包）→ 成品冒烟测试（CLI 排版 + 打包 App 自检输出 `OK`）→ 上传构建产物（Actions Artifacts）。
 - Windows 构建自动通过 Chocolatey 安装 Inno Setup；简体中文安装界面语言包随仓库提供（`packaging/windows/ChineseSimplified.isl`）。
 - 发布 Release 时，**每个平台构建并冒烟通过后立即上传本平台安装包到该 Release**（不等待其他平台完成；已有 Release 只追加/覆盖产物文件、不改已有说明）。手动运行 `workflow_dispatch` 并填写 `version` 时同样上传到对应 `v<version>` 的 Release（用于补打历史版本）。
