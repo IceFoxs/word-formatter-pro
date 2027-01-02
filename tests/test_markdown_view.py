@@ -216,8 +216,16 @@ class TestMarkdownStyle:
         assert "<br />" in html
         view = self._show_view(qapp, source)
         block = view.document().begin()
-        assert block.text().startswith("•")
-        assert block.layout().lineCount() == 2
+        text = block.text()
+        assert text.startswith("•")
+        # 块内换行在 QTextBlock 里是 U+2028 行分隔符，并强制从该处分出新的 QTextLine。
+        # 不直接断言总行数：不同平台字体宽度会让长 URL 自动折行，行数随环境变化。
+        marker = text.find("Full Changelog")
+        assert marker > 0
+        assert text[marker - 1] == "\u2028"
+        layout = block.layout()
+        line_starts = {layout.lineAt(i).textStart() for i in range(layout.lineCount())}
+        assert marker in line_starts
         assert "优化示例" in view.text()
         assert "Full Changelog" in view.text()
         view.close()
