@@ -226,6 +226,9 @@ class TestReleasesPagination:
         )
 
     def test_load_more_appends_and_tracks_has_more(self, manager, qapp, monkeypatch):
+        from wfp.ui import update_manager as update_manager_module
+
+        monkeypatch.setattr(update_manager_module, "RELEASES_PAGE_SIZE", 8)
         pages = []
 
         def fake_fetch(page=1, per_page=8, timeout=6.0):

@@ -755,12 +755,12 @@ class TestSvgLogo:
         assert any(color.name().lower() == expected_text.lower() for color in normal_colors)
         assert all(close_to(color, expected_text) for color in normal_colors)
 
-        hover = render_svg_pixmap("github.svg", 20, 20, 1.0, color=tokens_for("dark_ink")["primary"])
+        hover = render_svg_pixmap("github.svg", 20, 20, 1.0, color=tokens_for("dark_ink")["text_strong"])
         hover_image = hover.toImage().convertToFormat(QImage.Format.Format_ARGB32)
         hover_colors = opaque_colors(hover_image)
-        expected_primary = tokens_for("dark_ink")["primary"]
+        expected_hover = tokens_for("dark_ink")["text_strong"]
         assert hover_colors
-        assert any(close_to(color, expected_primary) for color in hover_colors)
+        assert any(close_to(color, expected_hover) for color in hover_colors)
         window._refresh_github_icon()
 
         opened = []
@@ -1283,37 +1283,45 @@ class TestThemeSwitching:
         QApplication.processEvents()
         assert window._current_theme_mode() == start
 
-    def test_theme_toggle_icon_follows_theme_accent(self, window):
+    def test_theme_toggle_icon_uses_neutral_label_colors_for_all_themes(self, window):
         from PySide6.QtCore import QSize
         from PySide6.QtGui import QColor, QIcon, QImage
 
         from wfp.ui.theme import tokens_for
         from wfp.ui.theme_presets import THEME_SPECS
 
-        button = window.theme_btn
-        for spec in THEME_SPECS:
-            tid = spec["id"]
-            window._refresh_theme_icon(spec["mode"], tid)
-            pixmap = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Normal, QIcon.State.Off)
+        def solid_colors(pixmap):
             image = pixmap.toImage().convertToFormat(QImage.Format.Format_ARGB32)
-            solid = {
+            return {
                 QColor(image.pixel(x, y)).name().lower()
                 for x in range(image.width())
                 for y in range(image.height())
                 if QColor.fromRgba(image.pixel(x, y)).alpha() >= 250
             }
-            assert solid == {tokens_for(tid)["primary"].lower()}, (tid, solid)
-        # 悬停态使用主题 primary_hover
-        window._refresh_theme_icon("dark", "dark_ink")
-        hover = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Active, QIcon.State.Off)
-        hover_image = hover.toImage().convertToFormat(QImage.Format.Format_ARGB32)
-        hover_colors = {
-            QColor(hover_image.pixel(x, y)).name().lower()
-            for x in range(hover_image.width())
-            for y in range(hover_image.height())
-            if QColor.fromRgba(hover_image.pixel(x, y)).alpha() >= 250
-        }
-        assert hover_colors == {tokens_for("dark_ink")["primary_hover"].lower()}
+
+        def close_to(color_name, target, tolerance=3):
+            a, b = QColor(color_name), QColor(target)
+            return max(
+                abs(a.red() - b.red()),
+                abs(a.green() - b.green()),
+                abs(a.blue() - b.blue()),
+            ) <= tolerance
+
+        button = window.theme_btn
+        for spec in THEME_SPECS:
+            tid = spec["id"]
+            tokens = tokens_for(tid)
+            window._refresh_theme_icon(spec["mode"], tid)
+            normal = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Normal, QIcon.State.Off)
+            normal_colors = solid_colors(normal)
+            assert tokens["text_label"].lower() in normal_colors, (tid, normal_colors)
+            assert all(close_to(c, tokens["text_label"]) for c in normal_colors), (tid, normal_colors)
+            hover = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Active, QIcon.State.Off)
+            hover_colors = solid_colors(hover)
+            assert tokens["text_strong"].lower() in hover_colors, (tid, hover_colors)
+            assert all(close_to(c, tokens["text_strong"]) for c in hover_colors), (tid, hover_colors)
+            # 顶栏图标统一使用中性文字色，不跟着主题强调色（避免某套主题里突兀）
+            assert tokens["text_label"].lower() != tokens["primary"].lower()
         window._refresh_theme_icon()
 
     def test_custom_titlebar_window_controls_and_edges(self, window):
@@ -2832,3 +2840,112 @@ class TestUpdateQuitFallback:
         monkeypatch.setattr(mw_module.os, "_exit", lambda code: calls.append(code))
         MainWindow._force_exit_for_update()
         assert calls == [0]
+
+
+class TestTopBarUpdateBadge:
+    def test_update_button_uses_svg_icon_and_shows_only_when_update_available(self, window, monkeypatch):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QColor, QIcon, QImage
+
+        from wfp.platform.updater import UpdateCheckResult
+        from wfp.ui.theme import tokens_for
+
+        button = window.update_btn
+        assert button.parentWidget() is window.top_bar
+        assert button.objectName() == "IconButton"
+        assert (button.width(), button.height()) == (32, 32)
+        assert button.text() == ""
+        assert not button.icon().isNull()
+
+        def solid_colors(pixmap):
+            image = pixmap.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+            return {
+                QColor(image.pixel(x, y)).name().lower()
+                for x in range(image.width())
+                for y in range(image.height())
+                if QColor.fromRgba(image.pixel(x, y)).alpha() >= 250
+            }
+
+        # 初始没有检测结果：隐藏
+        window.update_manager.result = None
+        window._refresh_update_button()
+        assert button.isHidden()
+
+        # 有新版本：显示在顶栏右侧（主题按钮左侧），使用中性配色的 SVG 图标
+        window.update_manager.result = UpdateCheckResult(
+            status="update_available",
+            current_version="1.0.0",
+            latest_version="9.9.9",
+            release_url="https://example.test/releases/v9.9.9",
+        )
+        window._refresh_update_button()
+        assert not button.isHidden()
+        assert button.text() == ""
+        assert "9.9.9" in button.toolTip()
+        layout = window.top_bar.layout()
+        assert layout.indexOf(button) < layout.indexOf(window.theme_btn)
+
+        tokens = tokens_for(window._current_theme_id())
+        normal = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Normal, QIcon.State.Off)
+        normal_colors = solid_colors(normal)
+        assert tokens["text_label"].lower() in normal_colors
+        assert tokens["primary"].lower() not in normal_colors
+        hover = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Active, QIcon.State.Off)
+        assert tokens["text_strong"].lower() in solid_colors(hover)
+
+        # 点击图标打开设置的更新管理页
+        calls = []
+        monkeypatch.setattr(window, "_open_settings_page", lambda page=None, **kw: calls.append(page))
+        button.click()
+        assert calls == ["updates"]
+
+        # 更新到最新（无可用更新）后隐藏
+        window.update_manager.result = UpdateCheckResult(
+            status="up_to_date",
+            current_version="9.9.9",
+            latest_version="9.9.9",
+        )
+        window._refresh_update_button()
+        assert button.isHidden()
+        window.update_manager.result = None
+        window._refresh_update_button()
+
+    def test_update_icon_uses_ring_and_arrow_asset_tinted_by_every_theme(self, window):
+        from PySide6.QtCore import QSize
+        from PySide6.QtGui import QColor, QIcon, QImage
+
+        from wfp.ui.theme import THEME_SPECS, tokens_for
+
+        def solid_colors(pixmap):
+            image = pixmap.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+            return {
+                QColor(image.pixel(x, y)).name().lower()
+                for x in range(image.width())
+                for y in range(image.height())
+                if QColor.fromRgba(image.pixel(x, y)).alpha() >= 250
+            }
+
+        button = window.update_btn
+        # 所有主题都用同一枚中性图标（圆环 + 实心向下箭头），颜色跟随主题 token
+        for spec in THEME_SPECS:
+            tokens = tokens_for(spec["id"])
+            window._refresh_update_icon(spec["id"])
+            normal = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Normal, QIcon.State.Off)
+            normal_colors = solid_colors(normal)
+            assert normal_colors, spec["id"]
+            assert tokens["text_label"].lower() in normal_colors, spec["id"]
+            # 不写死固定色（例如状态绿），避免和主题主色/底色冲突
+            assert tokens["primary"].lower() not in normal_colors, spec["id"]
+            assert "#16a34a" not in normal_colors, spec["id"]
+            hover = button.icon().pixmap(QSize(20, 20), QIcon.Mode.Active, QIcon.State.Off)
+            assert tokens["text_strong"].lower() in solid_colors(hover), spec["id"]
+        window._refresh_update_icon()
+
+    def test_update_tooltip_is_translated(self):
+        from wfp import i18n
+
+        source = "发现新版本 v{}，点击前往更新管理"
+        assert i18n.translate(source, "en") != source
+        assert i18n.translate(source, "zh_TW") != source
+        assert i18n.translate("发现新版本 v{}", "en") != "发现新版本 v{}"
+        assert i18n.translate("打开设置—更新管理，查看并安装 v{}", "en") != "打开设置—更新管理，查看并安装 v{}"

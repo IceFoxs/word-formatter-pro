@@ -165,6 +165,7 @@ class MainWindow(QMainWindow):
         self._apply_layout_minimum_width()
         self.update_manager = UpdateManager(self, log_callback=self.append_app_log)
         self.update_manager.install_finished.connect(self._on_update_install_finished)
+        self.update_manager.state_changed.connect(self._refresh_update_button)
         self._refresh_output_dir_label()
         self.panel.apply_config(config)
         self._log_config_and_fonts(config, source)
@@ -332,6 +333,17 @@ class MainWindow(QMainWindow):
             self.theme_menu_btn.setFixedHeight(30)
             self.theme_menu_btn.setMenu(self._build_theme_menu(self.theme_menu_btn))
             layout.addWidget(self.theme_menu_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        # 有新版本时在顶栏右侧（主题按钮左侧）显示更新图标，点击进入更新管理
+        self.update_btn = QPushButton(bar)
+        self.update_btn.setObjectName("IconButton")
+        self.update_btn.setFixedSize(32, 32)
+        self.update_btn.setIconSize(QSize(20, 20))
+        self.update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_btn.setVisible(False)
+        self.update_btn.clicked.connect(lambda: self._open_settings_page("updates"))
+        self._refresh_update_icon()
+        layout.addWidget(self.update_btn, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # 主题切换按钮位于设置按钮左侧
         self.theme_btn = QPushButton(bar)
@@ -1188,6 +1200,40 @@ class MainWindow(QMainWindow):
     def _current_theme_mode(self) -> str:
         return theme_mode(self._current_theme_id())
 
+    def _refresh_update_icon(self, theme: Optional[str] = None) -> None:
+        """Render the update SVG icon for the given theme (neutral label colors)."""
+        button = getattr(self, "update_btn", None)
+        if button is None:
+            return
+        tokens = tokens_for(normalize_theme_id(theme or self._current_theme_id()))
+        ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
+        icon = QIcon()
+        normal = render_svg_pixmap("update_ready.svg", 20, 20, ratio, color=tokens["text_label"])
+        hover = render_svg_pixmap("update_ready.svg", 20, 20, ratio, color=tokens["text_strong"])
+        disabled = render_svg_pixmap("update_ready.svg", 20, 20, ratio, color=tokens["text_disabled"])
+        icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Active, QIcon.State.Off)
+        icon.addPixmap(hover, QIcon.Mode.Selected, QIcon.State.Off)
+        icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
+        button.setIcon(icon)
+
+    def _refresh_update_button(self) -> None:
+        """软件有新版本时在顶栏右侧显示 SVG 更新图标。"""
+        button = getattr(self, "update_btn", None)
+        if button is None:
+            return
+        manager = getattr(self, "update_manager", None)
+        result = getattr(manager, "result", None) if manager is not None else None
+        latest = str(getattr(result, "latest_version", "") or "") if result is not None else ""
+        if result is None or not getattr(result, "has_update", False) or not latest:
+            button.setVisible(False)
+            return
+        button.setToolTip(tr("发现新版本 v{}，点击前往更新管理").format(latest))
+        button.setAccessibleName(tr("发现新版本 v{}").format(latest))
+        button.setAccessibleDescription(tr("打开设置—更新管理，查看并安装 v{}").format(latest))
+        self._refresh_update_icon()
+        button.setVisible(True)
+
     def _refresh_settings_icon(self, theme: Optional[str] = None) -> None:
         """Render the gear icon for the given theme, keeping it crisp on HiDPI."""
         button = getattr(self, "settings_btn", None)
@@ -1197,7 +1243,7 @@ class MainWindow(QMainWindow):
         ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
         icon = QIcon()
         normal = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["text_label"])
-        hover = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["primary"])
+        hover = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["text_strong"])
         disabled = render_svg_pixmap("settings.svg", 20, 20, ratio, color=tokens["text_disabled"])
         icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
         icon.addPixmap(hover, QIcon.Mode.Active, QIcon.State.Off)
@@ -1214,7 +1260,7 @@ class MainWindow(QMainWindow):
         ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
         icon = QIcon()
         normal = render_svg_pixmap("github.svg", 20, 20, ratio, color=tokens["text_label"])
-        hover = render_svg_pixmap("github.svg", 20, 20, ratio, color=tokens["primary"])
+        hover = render_svg_pixmap("github.svg", 20, 20, ratio, color=tokens["text_strong"])
         disabled = render_svg_pixmap("github.svg", 20, 20, ratio, color=tokens["text_disabled"])
         icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
         icon.addPixmap(hover, QIcon.Mode.Active, QIcon.State.Off)
@@ -1226,7 +1272,7 @@ class MainWindow(QMainWindow):
         QDesktopServices.openUrl(QUrl(PROJECT_URL))
 
     def _refresh_theme_icon(self, mode: Optional[str] = None, theme: Optional[str] = None) -> None:
-        """Render the sun/moon SVG tinted with the active theme accent color."""
+        """Render the sun/moon SVG in neutral label colors (accent only as hover feedback)."""
         button = getattr(self, "theme_btn", None)
         if button is None:
             return
@@ -1238,8 +1284,8 @@ class MainWindow(QMainWindow):
         button.setAccessibleDescription(tip)
         tokens = tokens_for(normalize_theme_id(theme or self._current_theme_id()))
         ratio = float(button.devicePixelRatioF() or self.devicePixelRatioF() or 1.0)
-        normal = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["primary"])
-        hover = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["primary_hover"])
+        normal = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["text_label"])
+        hover = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["text_strong"])
         disabled = render_svg_pixmap(icon_name, 20, 20, ratio, color=tokens["text_disabled"])
         icon = QIcon()
         icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
@@ -1360,6 +1406,7 @@ class MainWindow(QMainWindow):
         self._refresh_settings_icon(target)
         self._refresh_github_icon(target)
         self._refresh_theme_icon(target_mode, target)
+        self._refresh_update_icon(target)
         self.nav_sidebar.refresh_theme(target)
         if self.window_controls is not None:
             self.window_controls.refresh_theme()
@@ -1405,6 +1452,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{tr(APP_TITLE)} v{__version__}")
         self._refresh_output_dir_label()
         self._refresh_theme_icon()
+        self._refresh_update_button()
         self.count_chip.setText(tr("{} 个文件").format(self.file_list.count()))
         self.start_btn.setText(
             tr("处理中，请稍候...") if self.is_processing else tr("开始处理")

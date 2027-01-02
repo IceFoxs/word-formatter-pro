@@ -69,13 +69,14 @@ class TestMarkdownPipeline:
     def test_stylesheet_follows_theme_tokens(self):
         light = tokens_for("light_snow")
         css = build_markdown_stylesheet("light_snow")
-        assert light["text_body"] in css
+        assert light["text_muted"] in css
+        assert light["text_strong"] in css
         assert light["primary"] in css
         assert light["surface_muted"] in css
         dark = tokens_for("dark")
         dark_css = build_markdown_stylesheet("dark")
         assert dark["primary"] in dark_css
-        assert dark["text_body"] in dark_css
+        assert dark["text_muted"] in dark_css
         assert light["primary"] not in dark_css
 
 
@@ -176,7 +177,7 @@ class TestMarkdownView:
         assert view.verticalScrollBar().maximum() == 0
         wide_height = view.height()
 
-        view.resize(340, view.height())
+        view.resize(300, view.height())
         QTest.qWait(30)
         assert view.height() > wide_height
         assert view.verticalScrollBar().maximum() == 0
@@ -188,5 +189,80 @@ class TestMarkdownView:
         view.clear()
         assert view.markdown() == ""
         assert view.text() == ""
+        view.close()
+        view.deleteLater()
+
+
+class TestMarkdownStyle:
+    @pytest.fixture(autouse=True)
+    def _reset_theme(self, qapp):
+        apply_theme(qapp, "light_snow")
+        yield
+        apply_theme(qapp, "light_snow")
+
+    def _show_view(self, qapp, text: str, width: int = 520) -> MarkdownView:
+        view = MarkdownView()
+        view.resize(width, 120)
+        view.show()
+        view.setMarkdown(text)
+        qapp.processEvents()
+        return view
+
+    def test_single_newline_renders_as_line_break(self, qapp):
+        # 回归：GitHub Release 说明里 ``* 条目`` 下一行直接写 ``**Full Changelog**: ...``
+        # 不再被并到同一行，而是按源码换行显示
+        source = "* **优化示例**\n**Full Changelog**: https://example.test/compare/v1.0.0...v1.0.1"
+        html = render_markdown_html(source)
+        assert "<br />" in html
+        view = self._show_view(qapp, source)
+        block = view.document().begin()
+        assert block.text().startswith("•")
+        assert block.layout().lineCount() == 2
+        assert "优化示例" in view.text()
+        assert "Full Changelog" in view.text()
+        view.close()
+        view.deleteLater()
+
+    def test_list_items_use_custom_small_bullet_and_hanging_indent(self, qapp):
+        from PySide6.QtGui import QTextListFormat
+
+        view = self._show_view(qapp, "- **要点**\n- 第二项")
+        doc = view.document()
+        blocks = []
+        block = doc.begin()
+        while block.isValid():
+            blocks.append(block)
+            block = block.next()
+        assert len(blocks) == 2
+        for block in blocks:
+            text_list = block.textList()
+            assert text_list is not None
+            assert text_list.format().style() == QTextListFormat.Style.ListStyleUndefined
+            assert block.blockFormat().textIndent() < 0
+            assert block.text().startswith("•")
+        assert view.text() == "要点\n第二项"
+        view.close()
+        view.deleteLater()
+
+    def test_ordered_list_keeps_numbering_and_text_accessor_strips_markers(self, qapp):
+        view = self._show_view(qapp, "1. 第一步\n2. 第二步")
+        blocks = []
+        block = view.document().begin()
+        while block.isValid():
+            blocks.append(block)
+            block = block.next()
+        assert blocks[0].text().startswith("1.")
+        assert blocks[1].text().startswith("2.")
+        assert view.text() == "第一步\n第二步"
+        view.close()
+        view.deleteLater()
+
+    def test_list_marker_color_follows_theme_body_color(self, qapp):
+        view = self._show_view(qapp, "- 要点")
+        block = view.document().begin()
+        iterator = block.begin()
+        fragment = iterator.fragment()
+        expected = QColor(tokens_for("light_snow")["text_muted"]).name().lower()
+        assert fragment.charFormat().foreground().color().name().lower() == expected
         view.close()
         view.deleteLater()

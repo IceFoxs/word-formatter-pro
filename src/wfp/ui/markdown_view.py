@@ -16,7 +16,15 @@ from typing import Optional
 
 import mistune
 from PySide6.QtCore import QEvent, Qt, QTimer
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontDatabase,
+    QFontMetricsF,
+    QTextCharFormat,
+    QTextCursor,
+    QTextListFormat,
+)
 from PySide6.QtWidgets import QFrame, QSizePolicy, QTextBrowser, QWidget
 
 from .theme import current_theme_id, tokens_for
@@ -29,8 +37,11 @@ _INLINE_CODE_RE = re.compile(r"(`+)([^`]*?)\1")
 # GFM 常用扩展：表格、删除线、任务列表；原始 HTML 一律转义（离线、安全）。
 # 裸 URL 由下面的 linkify_bare_urls 统一处理（mistune 自带的 url 插件会把
 # 中文全角标点后的 URL 一起吞进链接，这里不用它）。
+# hard_wrap：源码里的单个换行渲染为真正的换行（GitHub Release 说明常把
+# ``**Full Changelog**: ...`` 直接写在列表项下一行，不换行会被并成同一行）。
 _MARKDOWN = mistune.create_markdown(
     escape=True,
+    hard_wrap=True,
     plugins=["table", "strikethrough", "task_lists"],
 )
 
@@ -138,39 +149,120 @@ def monospace_family() -> str:
     return _MONO_FAMILIES
 
 
+# 列表样式：Qt 原生列表标记大小/位置不可控，这里隐藏原生标记后自绘小圆点，
+# 段落悬挂缩进与圆点间距按更新日志参考样式（正文 15px、圆点与标题左对齐、正文缩进约 27px）。
+_LIST_INDENT_PX = 27.0
+_LIST_MARKER_PX = 11
+_LIST_SPACER_PX = 15
+_ORDERED_LIST_STYLES = frozenset(
+    {
+        QTextListFormat.Style.ListDecimal,
+        QTextListFormat.Style.ListLowerAlpha,
+        QTextListFormat.Style.ListLowerRoman,
+        QTextListFormat.Style.ListUpperAlpha,
+        QTextListFormat.Style.ListUpperRoman,
+    }
+)
+_LIST_MARKER_TEXT_RE = re.compile("^(?:[•●▪◦]|\\d+\\.)[ \u00a0]+", re.M)
+
+
 def build_markdown_stylesheet(theme_id: Optional[str] = None) -> str:
     """按当前主题色生成 QTextDocument 支持的内联样式表（CSS 2.1 子集）。"""
     tokens = tokens_for(theme_id or current_theme_id())
-    body = tokens.get("text_body", "#343E4F")
+    body = tokens.get("text_muted", "#666D7A")
     strong = tokens.get("text_strong", "#17202E")
     muted = tokens.get("text_muted", "#666D7A")
     primary = tokens.get("primary", "#2563EB")
     code_bg = tokens.get("surface_muted", "#F4F6FB")
     border = tokens.get("border", "#DBDFE5")
     return f"""
-    body {{ color: {body}; font-size: 12.5px; }}
-    h1, h2, h3, h4, h5, h6 {{ color: {strong}; font-weight: 700;
-        margin-top: 8px; margin-bottom: 4px; }}
-    h1 {{ font-size: 21px; }}
-    h2 {{ font-size: 18px; }}
-    h3 {{ font-size: 15px; }}
-    h4 {{ font-size: 14px; }}
-    h5, h6 {{ font-size: 13px; }}
-    p {{ margin-top: 3px; margin-bottom: 3px; }}
+    body {{ color: {body}; font-size: 15px; }}
+    h1, h2, h3, h4, h5, h6 {{ color: {strong}; font-weight: 700; }}
+    h1 {{ font-size: 21px; margin-top: 26px; margin-bottom: 10px; }}
+    h2 {{ font-size: 18px; margin-top: 24px; margin-bottom: 10px; }}
+    h3 {{ font-size: 16px; margin-top: 20px; margin-bottom: 8px; }}
+    h4 {{ font-size: 15px; margin-top: 16px; margin-bottom: 6px; }}
+    h5, h6 {{ font-size: 14px; margin-top: 14px; margin-bottom: 6px; }}
+    p {{ margin-top: 0px; margin-bottom: 10px; line-height: 160%; }}
     a {{ color: {primary}; }}
     strong {{ color: {strong}; font-weight: 700; }}
     del {{ color: {muted}; }}
-    code {{ font-family: '{monospace_family()}'; }}
+    code {{ font-family: '{monospace_family()}'; font-size: 13px; }}
     pre {{ background-color: {code_bg}; color: {body};
-        margin-top: 6px; margin-bottom: 6px; margin-left: 0px; margin-right: 0px; }}
+        margin-top: 8px; margin-bottom: 10px; margin-left: 0px; margin-right: 0px; }}
     blockquote {{ color: {muted}; margin-left: 12px;
-        margin-top: 4px; margin-bottom: 4px; }}
-    ul, ol {{ margin-top: 2px; margin-bottom: 4px; }}
-    table {{ border-collapse: collapse; margin-top: 6px; margin-bottom: 6px; }}
-    th, td {{ border: 1px solid {border}; padding: 4px 8px; }}
+        margin-top: 6px; margin-bottom: 10px; }}
+    ul, ol {{ margin-top: 0px; margin-bottom: 12px; margin-left: -14px; }}
+    li {{ margin-top: 0px; margin-bottom: 6px; line-height: 160%; }}
+    table {{ border-collapse: collapse; margin-top: 8px; margin-bottom: 10px; }}
+    th, td {{ border: 1px solid {border}; padding: 5px 9px; }}
     th {{ color: {strong}; font-weight: 700; background-color: {code_bg}; }}
     hr {{ color: {border}; }}
     """
+
+
+def style_list_document(doc, bullet_color: str) -> None:
+    """把文档里的 Qt 原生列表标记替换为小圆点/序号，并应用悬挂缩进。"""
+    base_font = doc.defaultFont()
+    marker_font = QFont(base_font)
+    marker_font.setPixelSize(_LIST_MARKER_PX)
+    spacer_font = QFont(base_font)
+    spacer_font.setPixelSize(_LIST_SPACER_PX)
+    marker_metrics = QFontMetricsF(marker_font)
+    space_width = QFontMetricsF(spacer_font).horizontalAdvance("\u00a0") or 4.0
+
+    entries = []
+    block = doc.begin()
+    while block.isValid():
+        text_list = block.textList()
+        if text_list is not None:
+            fmt = text_list.format()
+            ordered = fmt.style() in _ORDERED_LIST_STYLES
+            marker = f"{text_list.itemNumber(block) + 1}." if ordered else "•"
+            # 依据实际字体度量算空格数，保证首行正文与折行后正文对齐
+            marker_width = marker_metrics.horizontalAdvance(marker)
+            spaces = max(1, int(round((_LIST_INDENT_PX - marker_width) / space_width)))
+            indent = -(marker_width + spaces * space_width)
+            entries.append((block.position(), marker, spaces, indent))
+        block = block.next()
+    if not entries:
+        return
+    indent_by_position = {position: indent for position, _, _, indent in entries}
+
+    color = QColor(bullet_color)
+    marker_format = QTextCharFormat()
+    marker_format.setForeground(color)
+    marker_format.setFont(marker_font)
+    spacer_format = QTextCharFormat()
+    spacer_format.setForeground(color)
+    spacer_format.setFont(spacer_font)
+
+    # 合并为一次编辑块，避免每个列表项插入/改格式都触发整篇文档重排
+    edit = QTextCursor(doc)
+    edit.beginEditBlock()
+    try:
+        # 隐藏原生标记并设置首行悬挂缩进（Qt 富文本 CSS 的 text-indent 对列表项不生效）
+        block = doc.begin()
+        while block.isValid():
+            text_list = block.textList()
+            if text_list is not None:
+                fmt = text_list.format()
+                fmt.setStyle(QTextListFormat.Style.ListStyleUndefined)
+                text_list.setFormat(fmt)
+                cursor = QTextCursor(block)
+                block_fmt = block.blockFormat()
+                block_fmt.setTextIndent(indent_by_position.get(block.position(), -_LIST_INDENT_PX))
+                cursor.setBlockFormat(block_fmt)
+            block = block.next()
+
+        # 从后往前插入标记，避免前面的插入改变后续块的文本位置
+        for position, marker, spaces, _indent in reversed(entries):
+            cursor = QTextCursor(doc)
+            cursor.setPosition(position)
+            cursor.insertText(marker, marker_format)
+            cursor.insertText("\u00a0" * spaces, spacer_format)
+    finally:
+        edit.endEditBlock()
 
 
 class MarkdownView(QTextBrowser):
@@ -205,7 +297,7 @@ class MarkdownView(QTextBrowser):
     # ------------------------------------------------------------------ content
     def text(self) -> str:
         """纯文本内容（与 QLabel.text() 语义对齐，便于调用方读取）。"""
-        return self.toPlainText().rstrip()
+        return _LIST_MARKER_TEXT_RE.sub("", self.toPlainText().rstrip())
 
     def markdown(self) -> str:
         """原始 Markdown 文本。"""
@@ -241,6 +333,8 @@ class MarkdownView(QTextBrowser):
             doc = self.document()
             doc.setDefaultStyleSheet(build_markdown_stylesheet())
             doc.setHtml(self._html)
+            tokens = tokens_for(current_theme_id())
+            style_list_document(doc, tokens.get("text_muted", "#666D7A"))
         finally:
             self._rendering = False
 

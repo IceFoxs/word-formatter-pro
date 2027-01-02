@@ -1105,7 +1105,9 @@ class TestUpdateManagementUI:
 
         from wfp.platform import updater
         from wfp.platform.updater import ReleaseInfo
+        from wfp.ui import update_manager as update_manager_module
 
+        monkeypatch.setattr(update_manager_module, "RELEASES_PAGE_SIZE", 8)
         page_requests = []
 
         def fake_fetch_releases(page=1, per_page=8, timeout=6.0):

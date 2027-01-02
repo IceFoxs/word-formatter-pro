@@ -501,5 +501,8 @@
   "Word文档智能排版工具": "Word Formatter Pro",
   "模板以 JSON 文件保存在该目录；默认为 <用户家目录>/.icewords/template（当前用户：{}）。": "Templates are stored as JSON files in this folder; the default is <home>/.icewords/template (current user: {}).",
   "文档预览已开启。": "Document preview enabled.",
-  "文档预览已关闭。": "Document preview disabled."
+  "文档预览已关闭。": "Document preview disabled.",
+  "发现新版本 v{}，点击前往更新管理": "New version v{} is available — click to open Updates",
+  "发现新版本 v{}": "New version v{} is available",
+  "打开设置—更新管理，查看并安装 v{}": "Open Settings — Updates to review and install v{}"
 }

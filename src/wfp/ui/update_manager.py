@@ -17,7 +17,7 @@ from ..i18n import current_language, normalize_language, tr
 from ..platform import config_store, updater
 from ..version import __version__
 
-RELEASES_PAGE_SIZE = 8
+RELEASES_PAGE_SIZE = 20
 STARTUP_CHECK_DELAY_MS = 5000
 HOURLY_CHECK_INTERVAL_MS = 60 * 60 * 1000
 
